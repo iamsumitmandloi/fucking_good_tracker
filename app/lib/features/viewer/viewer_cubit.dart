@@ -5,7 +5,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/clock.dart';
 import '../../core/streams.dart';
-import '../../data/local/db.dart';
 import '../../data/repo/events_repository.dart';
 import '../../data/repo/settings_repository.dart';
 import '../../domain/event.dart';
@@ -23,10 +22,10 @@ class ViewerState extends Equatable {
     this.focusDay,
   });
 
-  /// False only until drift answers the first time (milliseconds).
+  /// False until the Firestore/store stream answers the first time.
   final bool loaded;
 
-  /// [viewerEvents] of everything cached, oldest first.
+  /// [viewerEvents] of everything loaded, oldest first.
   final List<Event> events;
 
   /// IST date.
@@ -36,7 +35,7 @@ class ViewerState extends Equatable {
   final WeekMetrics? week;
   final AppSettings settings;
 
-  /// Last successful Events refresh, UTC.
+  /// Last update timestamp, UTC.
   final DateTime? refreshedAt;
 
   /// The day the Day tab shows; null = today.
@@ -69,23 +68,21 @@ class ViewerState extends Equatable {
   ];
 }
 
-/// Read-only: listens to drift only. Refresh goes through [AppSync].
+/// Read-only viewer cubit fed by real-time Firestore streams.
 class ViewerCubit extends Cubit<ViewerState> {
   ViewerCubit({
     required EventsRepository events,
     required SettingsRepository settings,
-    required AppDatabase db,
     required Clock clock,
   }) : super(const ViewerState()) {
     _sub =
         combineLatest([
           events.watchAll(),
           settings.watch(),
-          db.watchMeta(MetaKeys.lastEventsRefresh),
+          events.watchRefreshedAt(),
         ]).listen((v) {
           final all = viewerEvents(v[0]! as List<Event>);
           final today = clock.todayIst();
-          final raw = v[2] as String?;
           emit(
             ViewerState(
               loaded: true,
@@ -93,21 +90,20 @@ class ViewerCubit extends Cubit<ViewerState> {
               today: today,
               week: weekMetrics(all, daysEnding(today)),
               settings: v[1]! as AppSettings,
-              refreshedAt: raw == null ? null : DateTime.tryParse(raw),
+              refreshedAt: v[2] as DateTime?,
               focusDay: state.focusDay,
             ),
           );
         });
   }
 
-  StreamSubscription<List<Object?>>? _sub;
+  late final StreamSubscription<List<Object?>> _sub;
 
-  /// Day tab: show [date] (‹ › or a tap on a Week row).
-  void showDay(String date) => emit(state.withFocus(date));
+  void showDay(String? day) => emit(state.withFocus(day));
 
   @override
   Future<void> close() async {
-    await _sub?.cancel();
+    await _sub.cancel();
     return super.close();
   }
 }

@@ -177,8 +177,8 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sync = refreshedAt == null
-        ? 'Read-only · not synced yet'
-        : 'Read-only · synced from Events ${formatTime(refreshedAt!.toUtc().add(istOffset))}';
+        ? 'Live · connecting…'
+        : 'Live · synced ${formatTime(refreshedAt!.toUtc().add(istOffset))}';
     return Row(
       children: [
         _RoundButton(

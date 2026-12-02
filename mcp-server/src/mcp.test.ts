@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type {
+  FirestoreClient,
+  FirestoreCommitmentDoc,
+  FirestoreEventDoc,
+} from './firestore.ts';
+import { handleMcpRpc, type TrackerBackend } from './mcp.ts';
+import {
+  handleOAuthAuthorizeGet,
+  handleOAuthAuthorizePost,
+  handleOAuthRegister,
+  handleOAuthToken,
+  verifyOAuthAccessToken,
+} from './oauth.ts';
+
+class MemoryBackend implements TrackerBackend {
+  events = new Map<string, FirestoreEventDoc[]>();
+  commitments = new Map<string, FirestoreCommitmentDoc[]>();
+
+  async listEvents(uid: string): Promise<FirestoreEventDoc[]> {
+    return this.events.get(uid) ?? [];
+  }
+
+  async createEventsIdempotent(
+    uid: string,
+    incoming: FirestoreEventDoc[],
+  ): Promise<{ added: string[]; skipped: string[] }> {
+    const cur = this.events.get(uid) ?? [];
+    const seen = new Set(cur.map((e) => e.id));
+    const added: string[] = [];
+    const skipped: string[] = [];
+    for (const ev of incoming) {
+      if (seen.has(ev.id)) {
+        skipped.push(ev.id);
+      } else {
+        seen.add(ev.id);
+        cur.push(ev);
+        added.push(ev.id);
+      }
+    }
+    this.events.set(uid, cur);
+    return { added, skipped };
+  }
+
+  async listCommitments(uid: string): Promise<FirestoreCommitmentDoc[]> {
+    return this.commitments.get(uid) ?? [];
+  }
+
+  async saveCommitment(uid: string, c: FirestoreCommitmentDoc): Promise<void> {
+    const list = (this.commitments.get(uid) ?? []).filter((x) => x.id !== c.id);
+    list.push(c);
+    this.commitments.set(uid, list);
+  }
+}
+
+const NOW = new Date('2026-11-17T12:00:00.000Z');
+
+test('log_events enforces spend separation and idempotency', async () => {
+  const db = new MemoryBackend();
+
+  const bad = await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'log_events',
+        arguments: {
+          request_id: 'req-1',
+          events: [{ date: '2026-11-17', type: 'tea', amount_inr: 15 }],
+        },
+      },
+    },
+    'u1',
+    db,
+    NOW,
+  );
+  assert.equal((bad?.result as { isError?: boolean }).isError, true);
+
+  const req = {
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: {
+      name: 'log_events',
+      arguments: {
+        request_id: 'req-2',
+        events: [
+          { date: '2026-11-17', time: '09:00', type: 'tea', qty: 2, label: '2 teas' },
+          { date: '2026-11-17', time: '09:00', type: 'spend', amount_inr: 30, category: 'tea', label: '2 teas' },
+        ],
+      },
+    },
+  };
+
+  const first = await handleMcpRpc(req, 'u1', db, NOW);
+  const firstPayload = JSON.parse(
+    ((first?.result as { content: Array<{ text: string }> }).content[0]).text,
+  );
+  assert.equal(firstPayload.added, 2);
+  assert.equal(firstPayload.skipped, 0);
+
+  // Retry with same request_id must skip, never duplicate
+  const retry = await handleMcpRpc(req, 'u1', db, NOW);
+  const retryPayload = JSON.parse(
+    ((retry?.result as { content: Array<{ text: string }> }).content[0]).text,
+  );
+  assert.equal(retryPayload.added, 0);
+  assert.equal(retryPayload.skipped, 2);
+  assert.equal((await db.listEvents('u1')).length, 2);
+});
+
+test('fix_event voids target and get_brief ignores voided + dev- rows', async () => {
+  const db = new MemoryBackend();
+  await db.createEventsIdempotent('u1', [
+    {
+      id: 'dev-99',
+      date: '2026-11-17',
+      type: 'spend',
+      amountInr: 9999,
+      approx: false,
+      source: 'test',
+    },
+    {
+      id: 'bus_1',
+      date: '2026-11-17',
+      time: '09:15',
+      type: 'spend',
+      amountInr: 20,
+      category: 'transport',
+      label: 'Bus fare',
+      approx: false,
+      source: 'mcp',
+    },
+  ]);
+
+  await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'fix_event',
+        arguments: {
+          request_id: 'fix-1',
+          target_id: 'bus_1',
+          reason: 'Actually ₹25',
+          replacement: {
+            date: '2026-11-17',
+            time: '09:15',
+            type: 'spend',
+            amount_inr: 25,
+            category: 'transport',
+            label: 'Bus fare',
+          },
+        },
+      },
+    },
+    'u1',
+    db,
+    NOW,
+  );
+
+  await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'set_commitment',
+        arguments: { text: '3x 30 min study', metric: 'study', target_count: 3 },
+      },
+    },
+    'u1',
+    db,
+    NOW,
+  );
+
+  const briefRes = await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: { name: 'get_brief', arguments: { days: 7, end_date: '2026-11-17' } },
+    },
+    'u1',
+    db,
+    NOW,
+  );
+  const brief = JSON.parse(
+    ((briefRes?.result as { content: Array<{ text: string }> }).content[0]).text,
+  );
+
+  assert.equal(brief.totals.dayToDaySpendInr, 25);
+  assert.equal(brief.totals.cigarettes, null);
+  assert.equal(brief.daysLogged, 1);
+  assert.equal(brief.missingDates.length, 6);
+  assert.equal(brief.activeCommitment.text, '3x 30 min study');
+});
+
+test('OAuth 2.1 DCR + PKCE S256 + refresh token flow', async () => {
+  const secret = 'test-rsa-private-key-material';
+  const cors = { 'Access-Control-Allow-Origin': '*' };
+  const env = {
+    FIREBASE_PROJECT_ID: 'starting-again-tracker',
+    FIREBASE_WEB_API_KEY: 'AIzaTestKey',
+    FIREBASE_SERVICE_ACCOUNT_JSON: '{}',
+  };
+
+  // 1. Dynamic client registration
+  const regRes = await handleOAuthRegister(
+    new Request('https://example.workers.dev/oauth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Claude',
+        redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+      }),
+    }),
+    secret,
+    cors,
+  );
+  assert.equal(regRes.status, 201);
+  const reg = (await regRes.json()) as { client_id: string };
+  assert.ok(reg.client_id.startsWith('dcr_'));
+
+  // 2. PKCE challenge
+  const verifier = 'super-secret-verifier-string-1234567890';
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+  );
+  let bin = '';
+  for (let i = 0; i < digest.length; i++) bin += String.fromCharCode(digest[i]);
+  const challenge = btoa(bin)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+  // 3. GET /oauth/authorize redirects to Firebase Hosting oauth-login.html with signed req
+  const getAuth = await handleOAuthAuthorizeGet(
+    new Request(
+      `https://example.workers.dev/oauth/authorize?response_type=code&client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}&code_challenge=${challenge}&code_challenge_method=S256&state=xyz`,
+    ),
+    env,
+    secret,
+  );
+  assert.equal(getAuth.status, 302);
+  const loginLoc = new URL(getAuth.headers.get('Location')!);
+  assert.equal(
+    `${loginLoc.origin}${loginLoc.pathname}`,
+    'https://starting-again-tracker.web.app/oauth-login.html',
+  );
+  const signedReq = loginLoc.searchParams.get('req')!;
+  assert.ok(signedReq.startsWith('sar_'));
+
+  // 4. POST /oauth/authorize issues signed code when saToken + signedReq are provided
+  const fakeDb = {
+    resolveTokenUid: async (tok: string) =>
+      tok === 'sa_valid' ? 'uid_123' : null,
+  } as unknown as FirestoreClient;
+
+  const postAuth = await handleOAuthAuthorizePost(
+    new Request('https://example.workers.dev/oauth/authorize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        req: signedReq,
+        saToken: 'sa_valid',
+      }),
+    }),
+    env,
+    secret,
+    fakeDb,
+    cors,
+  );
+  assert.equal(postAuth.status, 200);
+  const { redirectTo } = (await postAuth.json()) as { redirectTo: string };
+  const code = new URL(redirectTo).searchParams.get('code')!;
+  assert.ok(code.startsWith('sac_'));
+
+  // 5. Wrong PKCE verifier is rejected
+  const badTok = await handleOAuthToken(
+    new Request('https://example.workers.dev/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: reg.client_id,
+        redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+        code_verifier: 'wrong-verifier',
+      }),
+    }),
+    secret,
+    cors,
+  );
+  assert.equal(badTok.status, 400);
+
+  // 6. Valid PKCE verifier yields access + refresh tokens
+  const tokRes = await handleOAuthToken(
+    new Request('https://example.workers.dev/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: reg.client_id,
+        redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+        code_verifier: verifier,
+      }),
+    }),
+    secret,
+    cors,
+  );
+  assert.equal(tokRes.status, 200);
+  const tokens = (await tokRes.json()) as {
+    access_token: string;
+    refresh_token: string;
+  };
+  const verified = await verifyOAuthAccessToken(secret, tokens.access_token);
+  assert.equal(verified?.uid, 'uid_123');
+
+  // 7. Refresh token issues a valid new access token
+  const refRes = await handleOAuthToken(
+    new Request('https://example.workers.dev/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: tokens.refresh_token,
+      }),
+    }),
+    secret,
+    cors,
+  );
+  assert.equal(refRes.status, 200);
+  const refreshed = (await refRes.json()) as { access_token: string };
+  assert.equal(
+    (await verifyOAuthAccessToken(secret, refreshed.access_token))?.uid,
+    'uid_123',
+  );
+});

@@ -1,174 +1,241 @@
-import 'dart:convert';
+import 'dart:async';
 
-import 'package:drift/drift.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../core/clock.dart';
-import '../../core/feature_flags.dart';
-import '../../core/ids.dart';
-import '../../core/result.dart';
 import '../../domain/event.dart';
-import '../../domain/event_type.dart';
-import '../local/db.dart';
-import '../remote/sheet_api.dart';
+import '../firebase/auth_repository.dart';
 
-/// Cache-first access to events. The UI only ever reads from drift.
+abstract interface class EventsStore {
+  Stream<List<Event>> watchEvents(String uid);
+  Future<List<Event>> fetchServerEvents(String uid);
+  Future<int> importEvents(String uid, List<Event> events);
+  Future<void> deleteAllEvents(String uid);
+}
+
+class FirestoreEventsStore implements EventsStore {
+  FirestoreEventsStore({FirebaseFirestore? firestore})
+    : _db = firestore ?? FirebaseFirestore.instance;
+
+  final FirebaseFirestore _db;
+
+  CollectionReference<Map<String, dynamic>> _col(String uid) =>
+      _db.collection('users').doc(uid).collection('events');
+
+  List<Event> _decodeSnapshot(QuerySnapshot<Map<String, dynamic>> snap) {
+    final out = <Event>[];
+    for (final doc in snap.docs) {
+      final ev = Event.fromFirestore(doc.data(), docId: doc.id);
+      if (ev != null) out.add(ev);
+    }
+    out.sort(compareEvents);
+    return out;
+  }
+
+  @override
+  Stream<List<Event>> watchEvents(String uid) =>
+      _col(uid).snapshots().map(_decodeSnapshot);
+
+  @override
+  Future<List<Event>> fetchServerEvents(String uid) async {
+    final snap = await _col(uid).get(const GetOptions(source: Source.server));
+    return _decodeSnapshot(snap);
+  }
+
+  @override
+  Future<int> importEvents(String uid, List<Event> events) async {
+    if (events.isEmpty) return 0;
+    const batchLimit = 400;
+    var written = 0;
+    for (var i = 0; i < events.length; i += batchLimit) {
+      final chunk = events.sublist(
+        i,
+        (i + batchLimit) > events.length ? events.length : (i + batchLimit),
+      );
+      final batch = _db.batch();
+      for (final ev in chunk) {
+        batch.set(_col(uid).doc(ev.id), ev.toFirestore());
+        written++;
+      }
+      await batch.commit();
+    }
+    return written;
+  }
+
+  @override
+  Future<void> deleteAllEvents(String uid) async {
+    final snap = await _col(uid).get();
+    const batchLimit = 400;
+    for (var i = 0; i < snap.docs.length; i += batchLimit) {
+      final chunk = snap.docs.sublist(
+        i,
+        (i + batchLimit) > snap.docs.length
+            ? snap.docs.length
+            : (i + batchLimit),
+      );
+      final batch = _db.batch();
+      for (final doc in chunk) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+    }
+  }
+}
+
+class InMemoryEventsStore implements EventsStore {
+  InMemoryEventsStore([Map<String, List<Event>>? seed])
+    : _byUid = {
+        if (seed != null)
+          for (final e in seed.entries)
+            e.key: [...e.value]..sort(compareEvents),
+      };
+
+  final Map<String, List<Event>> _byUid;
+  final _controllers = <String, StreamController<List<Event>>>{};
+
+  List<Event> _list(String uid) => List.unmodifiable(_byUid[uid] ?? const []);
+
+  void _emit(String uid) {
+    _controllers[uid]?.add(_list(uid));
+  }
+
+  @override
+  Stream<List<Event>> watchEvents(String uid) {
+    final existing = _controllers[uid];
+    if (existing != null) {
+      return Stream.multi((sink) {
+        sink.add(_list(uid));
+        final sub = existing.stream.listen(
+          sink.add,
+          onError: sink.addError,
+          onDone: sink.close,
+        );
+        sink.onCancel = sub.cancel;
+      });
+    }
+    final ctrl = StreamController<List<Event>>.broadcast();
+    _controllers[uid] = ctrl;
+    return Stream.multi((sink) {
+      sink.add(_list(uid));
+      final sub = ctrl.stream.listen(
+        sink.add,
+        onError: sink.addError,
+        onDone: sink.close,
+      );
+      sink.onCancel = sub.cancel;
+    });
+  }
+
+  @override
+  Future<List<Event>> fetchServerEvents(String uid) async => _list(uid);
+
+  @override
+  Future<int> importEvents(String uid, List<Event> events) async {
+    final map = <String, Event>{
+      for (final e in _byUid[uid] ?? const <Event>[]) e.id: e,
+    };
+    for (final e in events) {
+      map[e.id] = e;
+    }
+    _byUid[uid] = map.values.toList()..sort(compareEvents);
+    _emit(uid);
+    return events.length;
+  }
+
+  @override
+  Future<void> deleteAllEvents(String uid) async {
+    _byUid[uid] = [];
+    _emit(uid);
+  }
+
+  void dispose() {
+    for (final c in _controllers.values) {
+      unawaited(c.close());
+    }
+    _controllers.clear();
+  }
+}
+
+/// Real-time read access to the signed-in user's events in Firestore.
 class EventsRepository {
   EventsRepository({
-    required this._db,
-    required this._api,
+    required this._store,
+    required this._auth,
     required this._clock,
-    this._onLocalWrite,
   });
 
-  final AppDatabase _db;
-  final SheetApi _api;
+  final EventsStore _store;
+  final AuthRepository _auth;
   final Clock _clock;
-  void Function()? _onLocalWrite;
 
-  /// Wired after construction to avoid a repo ↔ sync cycle.
-  set onLocalWrite(void Function()? f) => _onLocalWrite = f;
+  final _refreshController = StreamController<DateTime?>.broadcast();
+  DateTime? _lastRefreshedAt;
 
-  static Event toEvent(EventRow r) => Event(
-    id: r.id,
-    date: r.date,
-    time: r.time,
-    endTime: r.endTime,
-    type: EventType.fromWire(r.type) ?? EventType.note,
-    qty: r.qty,
-    unit: r.unit,
-    label: r.label,
-    amountInr: r.amountInr,
-    category: r.category,
-    approx: r.approx,
-    source: r.source,
-    note: r.note,
-    createdAt: r.createdAt,
-  );
+  DateTime? get lastRefreshedAt => _lastRefreshedAt;
 
-  static EventsCompanion _companion(Event e, {required bool synced}) =>
-      EventsCompanion.insert(
-        id: e.id,
-        date: e.date,
-        time: Value(e.time),
-        endTime: Value(e.endTime),
-        type: e.type.wire,
-        qty: Value(e.qty),
-        unit: Value(e.unit),
-        label: Value(e.label),
-        amountInr: Value(e.amountInr),
-        category: Value(e.category),
-        approx: Value(e.approx),
-        source: Value(e.source),
-        note: Value(e.note),
-        createdAt: Value(e.createdAt),
-        syncState: Value(synced ? 1 : 0),
-      );
-
-  /// Every event in `[from, to]` (inclusive, `yyyy-MM-dd`), including voids
-  /// and dev rows. Run [effectiveEvents] before computing stats.
-  Stream<List<Event>> watchRange(String from, String to) =>
-      (_db.select(_db.events)..where((e) => e.date.isBetweenValues(from, to)))
-          .watch()
-          .map((rows) => rows.map(toEvent).toList()..sort(compareEvents));
-
-  Stream<List<Event>> watchAll() => _db
-      .select(_db.events)
-      .watch()
-      .map((rows) => rows.map(toEvent).toList()..sort(compareEvents));
-
-  Future<List<Event>> all() async =>
-      (await _db.select(_db.events).get()).map(toEvent).toList()
-        ..sort(compareEvents);
-
-  /// Ids still waiting for the server.
-  Stream<Set<String>> watchPendingIds() =>
-      _db.select(_db.outbox).watch().map((r) => {for (final o in r) o.id});
-
-  /// Optimistic write: event + outbox row in one transaction.
-  Future<void> log(List<Event> events) async {
-    if (!FeatureFlags.logging) throw ReadOnlyError();
-    if (events.isEmpty) return;
-    final now = _clock.nowUtc().millisecondsSinceEpoch;
-    await _db.transaction(() async {
-      for (final e in events) {
-        await _db
-            .into(_db.events)
-            .insertOnConflictUpdate(_companion(e, synced: false));
-        await _db
-            .into(_db.outbox)
-            .insertOnConflictUpdate(
-              OutboxCompanion.insert(
-                id: e.id,
-                payload: jsonEncode(e.toJson()),
-                enqueuedAt: now,
-              ),
-            );
-      }
-    });
-    _onLocalWrite?.call();
-  }
-
-  /// Before sync: drop it locally. After sync: post a `void` event.
-  /// Returns the void event when one was written.
-  Future<Event?> undo(String id) async {
-    if (!FeatureFlags.logging) throw ReadOnlyError();
-    final pending = await (_db.select(
-      _db.outbox,
-    )..where((o) => o.id.equals(id))).getSingleOrNull();
-    if (pending != null) {
-      await _db.transaction(() async {
-        await (_db.delete(_db.outbox)..where((o) => o.id.equals(id))).go();
-        await (_db.delete(_db.events)..where((e) => e.id.equals(id))).go();
-      });
-      return null;
-    }
-    final now = _clock.nowIst();
-    final v = Event(
-      id: isDevId(id) ? '$devIdPrefix${newEventId()}' : newEventId(),
-      date: formatDate(now),
-      time: formatTime(now),
-      type: EventType.voidEvent,
-      label: id,
+  Stream<DateTime?> watchRefreshedAt() => Stream.multi((sink) {
+    sink.add(_lastRefreshedAt);
+    final sub = _refreshController.stream.listen(
+      sink.add,
+      onError: sink.addError,
+      onDone: sink.close,
     );
-    await log([v]);
-    return v;
-  }
+    sink.onCancel = sub.cancel;
+  });
 
-  /// GET the Events tab and merge it into the cache.
-  Future<Result<int>> refresh() async {
-    final res = await _api.fetchTabs(const ['Events']);
-    return switch (res) {
-      Ok(:final value) => Ok(await mergeServerRows(value['Events'])),
-      Err(:final failure) => Err(failure),
-    };
-  }
+  Stream<List<Event>> watchAll() {
+    return Stream.multi((sink) {
+      StreamSubscription<List<Event>>? eventsSub;
+      final authSub = _auth.watchUser().listen((user) {
+        eventsSub?.cancel();
+        if (user == null) {
+          sink.add(const []);
+        } else {
+          eventsSub = _store.watchEvents(user.uid).listen((events) {
+            _lastRefreshedAt = _clock.nowUtc();
+            _refreshController.add(_lastRefreshedAt);
+            sink.add(events);
+          }, onError: sink.addError);
+        }
+      }, onError: sink.addError);
 
-  /// Server rows win for synced data; pending local rows are kept.
-  /// A pending row that already exists on the server is marked synced and
-  /// leaves the outbox (its POST landed but the reply was lost).
-  /// Returns the number of server rows applied.
-  Future<int> mergeServerRows(List<SheetRow>? rows) async {
-    if (rows == null) return 0; // tab absent: leave the cache alone.
-    final server = [for (final r in rows) ?Event.fromSheetRow(r)];
-    final serverIds = {for (final e in server) e.id};
-    await _db.transaction(() async {
-      for (final e in server) {
-        await _db
-            .into(_db.events)
-            .insertOnConflictUpdate(_companion(e, synced: true));
-      }
-      if (serverIds.isNotEmpty) {
-        await (_db.delete(_db.outbox)..where((o) => o.id.isIn(serverIds))).go();
-      }
-      // Synced rows that vanished from the sheet (e.g. deleted dev rows).
-      await (_db.delete(
-        _db.events,
-      )..where((e) => e.syncState.equals(1) & e.id.isNotIn(serverIds))).go();
-      await _db.writeMeta(
-        MetaKeys.lastEventsRefresh,
-        _clock.nowUtc().toIso8601String(),
-      );
+      sink.onCancel = () async {
+        await eventsSub?.cancel();
+        await authSub.cancel();
+      };
     });
-    return server.length;
+  }
+
+  Future<List<Event>> all() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return const [];
+    return _store.fetchServerEvents(uid);
+  }
+
+  Future<void> refresh() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    await _store.fetchServerEvents(uid);
+    _lastRefreshedAt = _clock.nowUtc();
+    _refreshController.add(_lastRefreshedAt);
+  }
+
+  Future<int> importEvents(List<Event> events) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return 0;
+    final count = await _store.importEvents(uid, events);
+    _lastRefreshedAt = _clock.nowUtc();
+    _refreshController.add(_lastRefreshedAt);
+    return count;
+  }
+
+  Future<void> deleteAllEvents() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    await _store.deleteAllEvents(uid);
+  }
+
+  void dispose() {
+    unawaited(_refreshController.close());
   }
 }

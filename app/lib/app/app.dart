@@ -1,11 +1,10 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../features/viewer/viewer_cubit.dart';
 import 'deps.dart';
 import 'router.dart';
-import 'sync_status.dart';
 import 'theme/app_theme.dart';
 
 class StartingAgainApp extends StatefulWidget {
@@ -22,10 +21,9 @@ class StartingAgainApp extends StatefulWidget {
   /// Tests pass a theme without google_fonts.
   final ThemeData? theme;
 
-  /// Null opens the default tab ([defaultLocation]).
+  /// Null opens the default tab (`/day`, or `/sign-in` when signed out).
   final String? initialLocation;
 
-  /// Tests mount screens that are not in the shell (e.g. the v1 Week).
   final List<RouteBase> extraRoutes;
 
   @override
@@ -33,7 +31,12 @@ class StartingAgainApp extends StatefulWidget {
 }
 
 class _StartingAgainAppState extends State<StartingAgainApp> {
+  late final AuthRefreshNotifier _authNotifier = AuthRefreshNotifier(
+    widget.deps.auth,
+  );
   late final GoRouter _router = buildRouter(
+    auth: widget.deps.auth,
+    refreshListenable: _authNotifier,
     initialLocation: widget.initialLocation,
     extraRoutes: widget.extraRoutes,
   );
@@ -41,6 +44,7 @@ class _StartingAgainAppState extends State<StartingAgainApp> {
   @override
   void dispose() {
     _router.dispose();
+    _authNotifier.dispose();
     super.dispose();
   }
 
@@ -51,26 +55,14 @@ class _StartingAgainAppState extends State<StartingAgainApp> {
       providers: [
         RepositoryProvider.value(value: d),
         RepositoryProvider.value(value: d.clock),
+        RepositoryProvider.value(value: d.auth),
         RepositoryProvider.value(value: d.events),
-        RepositoryProvider.value(value: d.study),
-        RepositoryProvider.value(value: d.legacy),
         RepositoryProvider.value(value: d.settings),
-        RepositoryProvider.value(value: d.appSync),
+        RepositoryProvider.value(value: d.mcpTokens),
       ],
-      child: MultiBlocProvider(
-        providers: [
-          BlocProvider(
-            create: (_) => SyncStatusCubit(db: d.db, appSync: d.appSync),
-          ),
-          BlocProvider(
-            create: (_) => ViewerCubit(
-              events: d.events,
-              settings: d.settings,
-              db: d.db,
-              clock: d.clock,
-            ),
-          ),
-        ],
+      child: BlocProvider(
+        create: (_) =>
+            ViewerCubit(events: d.events, settings: d.settings, clock: d.clock),
         child: MaterialApp.router(
           title: 'Starting Again',
           debugShowCheckedModeBanner: false,

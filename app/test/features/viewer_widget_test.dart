@@ -1,24 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:starting_again/core/feature_flags.dart';
-import 'package:starting_again/data/local/db.dart';
-import 'package:starting_again/data/sync/sync_service.dart';
 import 'package:starting_again/domain/event.dart';
-import 'package:starting_again/domain/event_type.dart';
 import 'package:starting_again/domain/viewer/day_view.dart';
-import 'package:starting_again/features/busmode/busmode_screen.dart';
-import 'package:starting_again/features/quicklog/quicklog_sheet.dart';
-import 'package:starting_again/features/study/study_screen.dart';
-import 'package:starting_again/features/today/today_screen.dart';
-import 'package:starting_again/features/today/today_widgets.dart';
+import 'package:starting_again/features/auth/sign_in_screen.dart';
 import 'package:starting_again/features/viewer/day/day_screen.dart';
 import 'package:starting_again/features/viewer/widgets/day_ribbon.dart';
 
-import '../support/app_harness.dart';
+import '../support/test_harness.dart';
 
 Map<String, dynamic> row(
   String id,
@@ -33,7 +24,6 @@ Map<String, dynamic> row(
   String approx = 'FALSE',
   String source = 'chat',
 }) => {
-  '_row': 2,
   'id': id,
   'date': date,
   'time': time,
@@ -78,34 +68,41 @@ final synthetic = [
   row('test-1', '2026-11-17', 'cigarette', qty: '40'),
 ];
 
-Future<AppHarness> seeded(
-  WidgetTester tester,
-  List<Map<String, dynamic>> rows,
-) async {
-  final h = await AppHarness.create();
-  await tester.runAsync(() => h.deps.events.mergeServerRows(rows));
-  return h;
-}
+List<Event> parseRows(List<Map<String, dynamic>> rows) => [
+  for (final r in rows) ?Event.fromSheetRow(r),
+];
 
 final _fixture = File('fixtures/events_backfill.json');
 
 void main() {
-  testWidgets('7.1 gate: no write entry point is reachable', (tester) async {
-    expect(FeatureFlags.logging, isFalse);
-    final h = await seeded(tester, synthetic);
+  testWidgets('Auth gate: signed-out user sees SignInScreen and signs in', (
+    tester,
+  ) async {
+    final h = TestAppHarness.create(user: null);
+    await h.pump(tester, '/day');
+    expect(find.byType(SignInScreen), findsOneWidget);
+    expect(find.text('Continue with Google'), findsOneWidget);
+
+    await tester.tap(find.text('Continue with Google'));
+    await h.settle(tester);
+    expect(find.byType(DayScreen), findsOneWidget);
+    await h.dispose(tester);
+  });
+
+  testWidgets('Pure viewer shell: 5 tabs and zero in-app write entry points', (
+    tester,
+  ) async {
+    final h = TestAppHarness.create(events: parseRows(synthetic));
     await h.pump(tester, '/day');
 
     void noWrites() {
       expect(find.byType(FloatingActionButton), findsNothing);
-      expect(find.byType(QuickTile), findsNothing);
       expect(find.text('+1'), findsNothing);
       expect(find.text('Board'), findsNothing);
       expect(find.text('Arrived'), findsNothing);
-      expect(find.byType(QuickLogSheet), findsNothing);
       expect(find.text('Undo'), findsNothing);
     }
 
-    // Five tabs, no Today, no Study.
     for (final t in ['Day', 'Week', 'Trends', 'Money', 'Insights']) {
       expect(find.text(t), findsWidgets);
     }
@@ -121,67 +118,19 @@ void main() {
         await h.settle(tester);
         noWrites();
       }
-      // Long-press anywhere opened Quick log in v1; nothing here.
       await tester.longPress(find.byType(ListView).first);
       await h.settle(tester);
       noWrites();
     }
     await h.dispose(tester);
-
-    // Write routes don't exist.
-    for (final path in ['/today', '/study', '/bus', '/session']) {
-      final r = await AppHarness.create();
-      await r.pump(tester, path);
-      expect(find.byType(TodayScreen), findsNothing);
-      expect(find.byType(StudyScreen), findsNothing);
-      expect(find.byType(BusModeScreen), findsNothing);
-      await r.dispose(tester);
-    }
-  });
-
-  testWidgets('7.1 gate: repository and outbox refuse to write', (
-    tester,
-  ) async {
-    final h = await AppHarness.create();
-    const e = Event(
-      id: 'x',
-      date: '2026-11-17',
-      type: EventType.note,
-      label: 'hi',
-    );
-    await tester.runAsync(() async {
-      await expectLater(h.deps.events.log([e]), throwsA(isA<ReadOnlyError>()));
-      await expectLater(h.deps.events.undo('x'), throwsA(isA<ReadOnlyError>()));
-      // Something left in the outbox by an older build is kept, never sent.
-      await h.deps.db
-          .into(h.deps.db.outbox)
-          .insert(
-            OutboxCompanion.insert(
-              id: 'old',
-              payload: jsonEncode(e.copyWith(id: 'old').toJson()),
-              enqueuedAt: 1,
-              attempts: const Value(0),
-            ),
-          );
-      expect(await h.deps.sync.flushNow(), FlushOutcome.blocked);
-      expect(h.server.posts, 0);
-      expect(await h.deps.db.select(h.deps.db.outbox).get(), hasLength(1));
-      // Refresh still reads Events, and only Events.
-      await h.deps.appSync.syncNow();
-    });
-    expect(h.server.posts, 0);
-    expect(h.server.requested.map((u) => u.queryParameters['tabs']).toSet(), {
-      'Events',
-    });
-    await h.dispose(tester);
   });
 
   testWidgets('Day: ribbon tap shows the detail line', (tester) async {
-    final h = await seeded(tester, synthetic);
+    final h = TestAppHarness.create(events: parseRows(synthetic));
     await h.pump(tester, '/day');
 
     expect(find.text('Tue 17 Nov'), findsOneWidget);
-    expect(find.text('3'), findsWidgets); // 2 timed + 1 untimed (test- ignored)
+    expect(find.text('3'), findsWidgets);
     expect(find.text('~7.5 h'), findsOneWidget);
     expect(find.text('1 cigarette with no time'), findsOneWidget);
     expect(
@@ -192,7 +141,6 @@ void main() {
     final ribbon = find.byType(DayRibbon);
     await tester.ensureVisible(ribbon);
     await tester.pump();
-    // Re-read the rect each time: the list may scroll between taps.
     Offset at(Lane lane, int minute) {
       final r = tester.getRect(ribbon);
       final trackW = r.width - DayRibbon.labelW;
@@ -222,11 +170,10 @@ void main() {
   });
 
   testWidgets('Day: ‹ › switches days; › stops at today', (tester) async {
-    final h = await seeded(tester, synthetic);
+    final h = TestAppHarness.create(events: parseRows(synthetic));
     await h.pump(tester, '/day');
     expect(find.text('Tue 17 Nov'), findsOneWidget);
 
-    // › is disabled on today.
     await tester.tap(find.byKey(const Key('day-next')));
     await h.settle(tester);
     expect(find.text('Tue 17 Nov'), findsOneWidget);
@@ -236,7 +183,6 @@ void main() {
     expect(find.text('Mon 16 Nov'), findsOneWidget);
     expect(find.text('3 cigarettes with no time'), findsOneWidget);
 
-    // 16 Nov is the first day with data: ‹ stops there.
     await tester.tap(find.byKey(const Key('day-prev')));
     await h.settle(tester);
     expect(find.text('Mon 16 Nov'), findsOneWidget);
@@ -245,7 +191,6 @@ void main() {
     await h.settle(tester);
     expect(find.text('Tue 17 Nov'), findsOneWidget);
 
-    // A Week row opens that day.
     await tester.tap(find.text('Week').last);
     await h.settle(tester);
     await tester.tap(find.textContaining('Mon\n', findRichText: true));
@@ -258,7 +203,7 @@ void main() {
   testWidgets('An empty day and an empty week show dashes, not zeros', (
     tester,
   ) async {
-    final h = await AppHarness.create();
+    final h = TestAppHarness.create();
     await h.pump(tester, '/day');
     expect(find.text('Nothing logged yet today'), findsOneWidget);
     await tester.tap(find.text('Week').last);
@@ -284,18 +229,40 @@ void main() {
     await h.dispose(tester);
   });
 
+  testWidgets('Settings: generates and revokes MCP tokens', (tester) async {
+    final h = TestAppHarness.create();
+    await h.pump(tester, '/settings');
+
+    expect(find.text('AI Agent Connection (MCP)'), findsOneWidget);
+    await tester.tap(find.text('New token'));
+    await h.settle(tester);
+
+    expect(
+      find.text('Copy this Bearer token now — it will not be shown again:'),
+      findsOneWidget,
+    );
+    expect(find.text('Revoke'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Revoke'));
+    await tester.pump();
+    await tester.tap(find.text('Revoke'));
+    await h.settle(tester);
+    expect(find.text('Revoke'), findsNothing);
+
+    await h.dispose(tester);
+  });
+
   final skip = _fixture.existsSync()
       ? false
-      : 'fixtures/events_backfill.json missing: run `dart run tool/export_events.dart`';
+      : 'fixtures/events_backfill.json missing';
 
   testWidgets('Numbers on screen equal the 7.2 table (live backfill)', (
     tester,
   ) async {
     final rows = (jsonDecode(_fixture.readAsStringSync()) as List)
         .cast<Map<String, dynamic>>();
-    final h = await seeded(tester, rows);
+    final h = TestAppHarness.create(events: parseRows(rows));
 
-    /// Scroll the current tab until [f] is built and visible.
     Future<Finder> see(Finder f) async {
       await tester.scrollUntilVisible(
         f,
@@ -315,7 +282,7 @@ void main() {
     expect(await see(find.text('avg · 2 nights 7h+')), findsOneWidget);
     expect(await see(find.text('₹6,858')), findsOneWidget);
     expect(await see(find.text('₹980 a day')), findsOneWidget);
-    expect(await see(find.text('+13 no time')), findsOneWidget); // Wed
+    expect(await see(find.text('+13 no time')), findsOneWidget);
     expect(
       find.textContaining(
         'Smoking clusters after lunch and at evening tea.',

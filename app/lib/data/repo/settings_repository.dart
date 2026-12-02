@@ -1,117 +1,182 @@
-import 'dart:convert';
+import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:equatable/equatable.dart';
 
 import '../../core/cells.dart';
-import '../local/db.dart';
+import '../firebase/auth_repository.dart';
 
 class AppSettings extends Equatable {
   const AppSettings({
-    this.targetDate = '2026-11-30',
+    this.targetDate = '',
     this.cigBudget = 5,
     this.cigPrice = 25,
-    this.teaPrice = 20,
     this.proteinTargetG = 50,
-    this.supplements = defaultSupplements,
-    this.busRunSize = 10,
   });
-
-  /// Default stack from `Supplement Reference` and `Events` in the live sheet.
-  static const defaultSupplements = [
-    'Vitamin D3 + K2',
-    'Vitamin B-complex',
-    'Omega-3',
-    'Ashwagandha',
-  ];
 
   final String targetDate;
   final int cigBudget;
   final double cigPrice;
-  final double teaPrice;
   final int proteinTargetG;
-  final List<String> supplements;
-  final int busRunSize;
 
   AppSettings copyWith({
     String? targetDate,
     int? cigBudget,
     double? cigPrice,
-    double? teaPrice,
     int? proteinTargetG,
-    List<String>? supplements,
-    int? busRunSize,
   }) => AppSettings(
     targetDate: targetDate ?? this.targetDate,
     cigBudget: cigBudget ?? this.cigBudget,
     cigPrice: cigPrice ?? this.cigPrice,
-    teaPrice: teaPrice ?? this.teaPrice,
     proteinTargetG: proteinTargetG ?? this.proteinTargetG,
-    supplements: supplements ?? this.supplements,
-    busRunSize: busRunSize ?? this.busRunSize,
   );
 
-  Map<String, dynamic> toJson() => {
-    'targetDate': targetDate,
+  Map<String, dynamic> toFirestore({
+    String? email,
+    String? displayName,
+    String? updatedAt,
+  }) => {
+    'email': ?email,
+    'displayName': ?displayName,
     'cigBudget': cigBudget,
-    'cigPrice': cigPrice,
-    'teaPrice': teaPrice,
     'proteinTargetG': proteinTargetG,
-    'supplements': supplements,
-    'busRunSize': busRunSize,
+    'targetDate': targetDate,
+    'updatedAt': ?updatedAt,
   };
 
-  factory AppSettings.fromJson(Map<String, dynamic> j) {
+  factory AppSettings.fromMap(Map<String, dynamic>? j) {
+    if (j == null) return const AppSettings();
     const d = AppSettings();
     return AppSettings(
-      targetDate: cellDate(j['targetDate']) ?? d.targetDate,
-      cigBudget: cellInt(j['cigBudget']) ?? d.cigBudget,
+      targetDate: cellDate(j['targetDate']) ?? '',
+      cigBudget: (cellInt(j['cigBudget']) ?? d.cigBudget).clamp(0, 100),
       cigPrice: cellDouble(j['cigPrice']) ?? d.cigPrice,
-      teaPrice: cellDouble(j['teaPrice']) ?? d.teaPrice,
-      proteinTargetG: cellInt(j['proteinTargetG']) ?? d.proteinTargetG,
-      supplements: j['supplements'] is List
-          ? [
-              for (final s in j['supplements'] as List)
-                if (cellStr(s).isNotEmpty) cellStr(s),
-            ]
-          : d.supplements,
-      busRunSize: (cellInt(j['busRunSize']) ?? d.busRunSize).clamp(1, 50),
+      proteinTargetG: (cellInt(j['proteinTargetG']) ?? d.proteinTargetG).clamp(
+        0,
+        500,
+      ),
     );
   }
 
   @override
-  List<Object?> get props => [
-    targetDate,
-    cigBudget,
-    cigPrice,
-    teaPrice,
-    proteinTargetG,
-    supplements,
-    busRunSize,
-  ];
+  List<Object?> get props => [targetDate, cigBudget, cigPrice, proteinTargetG];
+}
+
+abstract interface class SettingsStore {
+  Stream<AppSettings> watchSettings(String uid);
+  Future<void> saveSettings(
+    String uid,
+    AppSettings settings, {
+    String? email,
+    String? displayName,
+  });
+}
+
+class FirestoreSettingsStore implements SettingsStore {
+  FirestoreSettingsStore({FirebaseFirestore? firestore})
+    : _db = firestore ?? FirebaseFirestore.instance;
+
+  final FirebaseFirestore _db;
+
+  DocumentReference<Map<String, dynamic>> _doc(String uid) =>
+      _db.collection('users').doc(uid);
+
+  @override
+  Stream<AppSettings> watchSettings(String uid) =>
+      _doc(uid).snapshots().map((snap) => AppSettings.fromMap(snap.data()));
+
+  @override
+  Future<void> saveSettings(
+    String uid,
+    AppSettings settings, {
+    String? email,
+    String? displayName,
+  }) async {
+    await _doc(uid).set(
+      settings.toFirestore(
+        email: email,
+        displayName: displayName,
+        updatedAt: DateTime.now().toUtc().toIso8601String(),
+      ),
+      SetOptions(merge: true),
+    );
+  }
+}
+
+class InMemorySettingsStore implements SettingsStore {
+  final _byUid = <String, AppSettings>{};
+  final _controllers = <String, StreamController<AppSettings>>{};
+
+  @override
+  Stream<AppSettings> watchSettings(String uid) {
+    final ctrl = _controllers.putIfAbsent(
+      uid,
+      () => StreamController<AppSettings>.broadcast(),
+    );
+    return Stream.multi((sink) {
+      sink.add(_byUid[uid] ?? const AppSettings());
+      final sub = ctrl.stream.listen(
+        sink.add,
+        onError: sink.addError,
+        onDone: sink.close,
+      );
+      sink.onCancel = sub.cancel;
+    });
+  }
+
+  @override
+  Future<void> saveSettings(
+    String uid,
+    AppSettings settings, {
+    String? email,
+    String? displayName,
+  }) async {
+    _byUid[uid] = settings;
+    _controllers[uid]?.add(settings);
+  }
+
+  void dispose() {
+    for (final c in _controllers.values) {
+      unawaited(c.close());
+    }
+    _controllers.clear();
+  }
 }
 
 class SettingsRepository {
-  SettingsRepository(this._db);
+  SettingsRepository({required this._store, required this._auth});
 
-  final AppDatabase _db;
+  final SettingsStore _store;
+  final AuthRepository _auth;
 
-  Stream<AppSettings> watch() => _db.watchMeta(MetaKeys.settings).map(_decode);
+  Stream<AppSettings> watch() {
+    return Stream.multi((sink) {
+      StreamSubscription<AppSettings>? sub;
+      final authSub = _auth.watchUser().listen((user) {
+        sub?.cancel();
+        if (user == null) {
+          sink.add(const AppSettings());
+        } else {
+          sub = _store
+              .watchSettings(user.uid)
+              .listen(sink.add, onError: sink.addError);
+        }
+      }, onError: sink.addError);
+      sink.onCancel = () async {
+        await sub?.cancel();
+        await authSub.cancel();
+      };
+    });
+  }
 
-  Future<AppSettings> load() async =>
-      _decode(await _db.readMeta(MetaKeys.settings));
-
-  Future<void> save(AppSettings s) =>
-      _db.writeMeta(MetaKeys.settings, jsonEncode(s.toJson()));
-
-  AppSettings _decode(String? raw) {
-    if (raw == null) return const AppSettings();
-    try {
-      final j = jsonDecode(raw);
-      return j is Map<String, dynamic>
-          ? AppSettings.fromJson(j)
-          : const AppSettings();
-    } on FormatException {
-      return const AppSettings();
-    }
+  Future<void> save(AppSettings s) async {
+    final user = _auth.currentUser;
+    if (user == null) return;
+    await _store.saveSettings(
+      user.uid,
+      s,
+      email: user.email,
+      displayName: user.displayName,
+    );
   }
 }

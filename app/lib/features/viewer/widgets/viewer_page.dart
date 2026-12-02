@@ -1,15 +1,13 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/app_sync.dart';
-import '../../../app/sync_status.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/clock.dart';
 import '../../../core/formatters.dart';
+import '../../../data/repo/events_repository.dart';
 import '../../../domain/viewer/metrics.dart';
 
-/// Scrollable tab body: offline banner on top, pull-to-refresh (Events
-/// only; the outbox is never sent while logging is off), 16 px gutters.
+/// Scrollable tab body with pull-to-refresh against Firestore and 16 px gutters.
 class ViewerPage extends StatelessWidget {
   const ViewerPage({super.key, required this.children, this.top = 24});
 
@@ -23,12 +21,11 @@ class ViewerPage extends StatelessWidget {
       child: RefreshIndicator(
         color: context.colors.accent,
         backgroundColor: context.colors.surface,
-        onRefresh: () => context.read<AppSync>().syncNow(),
+        onRefresh: () => context.read<EventsRepository>().refresh(),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(16, top, 16, 24),
           children: [
-            const SyncBanner(),
             for (var i = 0; i < children.length; i++) ...[
               if (i > 0) const SizedBox(height: 10),
               children[i],

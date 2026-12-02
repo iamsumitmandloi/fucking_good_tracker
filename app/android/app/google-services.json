@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "282380210680",
+    "project_id": "starting-again-tracker",
+    "storage_bucket": "starting-again-tracker.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:282380210680:android:5093171aba9383cb22060d",
+        "android_client_info": {
+          "package_name": "com.sumitmandloi.starting_again"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyADkNwVWxIEPKKWvqj9CHj3dUHG79kgQxQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,6 +1,22 @@
 # PROGRESS
 
-**Current phase:** 7 (read-only viewer, `handoff_v2/`) **done, 7.0–7.4**. Phase 6 dropped by the owner (18 Nov). Phases 0–5 done; 2026-11-25 sheet-alignment fixes merged in.
+**Current branch:** `feat/firebase-web-mcp` (branched from `main`; `with_voice_loggin` preserves the voice + in-app logging implementation).
+**Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-02`).
+
+## Firebase + Web + MCP Migration (`feat/firebase-web-mcp`) ✅
+- **Stripped voice & in-app logging:** Removed `data/voice/`, `domain/voice/`, `features/today/`, `features/quicklog/`, `features/study/`, `features/busmode/`, `features/week/`, `features/money/`, `features/shared/`, `domain/quicklog/`, `domain/legacy/`, `data/remote/`, `data/sync/`, `data/local/`, `sherpa_onnx`, `record`, `drift`, and `FeatureFlags.logging`. Kept the 5-tab pure viewer (`Day`, `Week`, `Trends`, `Money`, `Insights`) + `Settings`.
+- **Firebase Spark (`starting-again-tracker`):**
+  - Registered Web, Android (`com.sumitmandloi.starting_again`), and iOS (`com.sumitmandloi.startingAgain`) apps (`app/lib/firebase_options.dart`, `google-services.json`, `GoogleService-Info.plist`).
+  - Enabled Email/Password + Google Sign-In (`firebase deploy --only auth`).
+  - Created `(default)` Standard edition Firestore in `asia-south1`, deployed `firestore.rules` (authored via `firestore-rules-author`) and `firestore.indexes.json`.
+  - Enabled Flutter Web (`app/web/`), responsive `NavigationRail` + `BottomNav`, and deployed to **https://starting-again-tracker.web.app**.
+- **Remote MCP server + Skill (`mcp-server/`, `skills/starting-again/SKILL.md`):**
+  - Built Cloudflare Workers MCP server (`log_events`, `fix_event`, `get_brief`, `set_commitment`, prompts, SHA-256 `mcpTokens` auth, idempotent `request_id` writes, Firestore REST client). Ready for `wrangler login` + `FIREBASE_SERVICE_ACCOUNT_JSON` secret + `wrangler deploy`.
+- **Verification after final edit:** `dart format lib test` clean, `flutter analyze` zero issues, `flutter test` 24 passed (14 optional backfill-fixture tests skipped when `fixtures/events_backfill.json` is absent), `flutter build web --release` succeeded, `mcp-server` `tsc --noEmit` clean and `node --test` 2/2 passed.
+
+---
+
+**Previous phase:** 7 (read-only viewer, `handoff_v2/`) **done, 7.0–7.4**. Phase 6 dropped by the owner (18 Nov). Phases 0–5 done; 2026-11-25 sheet-alignment fixes merged in.
 **Last update:** 2026-11-25 IST
 **Mode:** real `secrets.json` (owner, 17 Nov). Phase 7 makes no writes to the sheet at all; every live call in it was a GET of `tabs=Events`.
 **Plan:** `PLAN_v2.md`. Brief: `handoff_v2/AGENT_PROMPT_v2.md` (copied into the repo from the owner's Downloads).

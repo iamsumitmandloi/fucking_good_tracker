@@ -1,9 +1,10 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:equatable/equatable.dart';
 
 import '../core/cells.dart';
 import 'event_type.dart';
 
-/// One row of the `Events` tab (PRD §6.1).
+/// One event record in Starting Again (PRD §6.1 / Firestore `users/{uid}/events`).
 class Event extends Equatable {
   const Event({
     required this.id,
@@ -43,35 +44,47 @@ class Event extends Equatable {
   /// ISO UTC, set by the server.
   final String? createdAt;
 
-  /// Parses a row from the API, where every value is a display string.
-  /// Returns null for rows without an id, date or known type.
+  /// Parses a row from the legacy Sheet API or JSON export, where values may be
+  /// strings or typed JSON primitives. Returns null when id, date, or type is invalid.
   static Event? fromSheetRow(Map<String, dynamic> row) {
     final id = cellStrOrNull(row['id']);
     final date = cellDate(row['date']);
     final type = EventType.fromWire(cellStrOrNull(row['type']));
     if (id == null || date == null || type == null) return null;
+    final rawCreated = row['createdAt'] ?? row['created_at'];
+    final createdIso = rawCreated is Timestamp
+        ? rawCreated.toDate().toUtc().toIso8601String()
+        : cellStrOrNull(rawCreated);
     return Event(
       id: id,
       date: date,
       time: cellTime(row['time']),
-      endTime: cellTime(row['end_time']),
+      endTime: cellTime(row['endTime'] ?? row['end_time']),
       type: type,
       qty: cellDouble(row['qty']),
       unit: cellStrOrNull(row['unit']),
       label: cellStrOrNull(row['label']),
-      amountInr: cellDouble(row['amount_inr']),
+      amountInr: cellDouble(row['amountInr'] ?? row['amount_inr']),
       category: cellStrOrNull(row['category']),
       approx: cellBool(row['approx']),
       source: cellStrOrNull(row['source']) ?? 'app',
       note: cellStrOrNull(row['note']),
-      createdAt: cellStrOrNull(row['created_at']),
+      createdAt: createdIso,
     );
   }
 
-  /// Same parser; accepts typed or string values.
+  /// Parses a typed or string JSON map.
   static Event? fromJson(Map<String, dynamic> json) => fromSheetRow(json);
 
-  /// POST body shape. Nulls are omitted; `created_at` is server-set.
+  /// Parses a Firestore document map, preferring [docId] if `id` is omitted.
+  static Event? fromFirestore(Map<String, dynamic> data, {String? docId}) {
+    if (docId != null && !data.containsKey('id')) {
+      return fromSheetRow({'id': docId, ...data});
+    }
+    return fromSheetRow(data);
+  }
+
+  /// Wire JSON shape (for JSON exports & legacy compatibility).
   Map<String, dynamic> toJson() => {
     'id': id,
     'date': date,
@@ -86,6 +99,26 @@ class Event extends Equatable {
     'approx': approx,
     'source': source,
     'note': ?note,
+    'created_at': ?createdAt,
+  };
+
+  /// Firestore document shape matching `firestore.rules`.
+  Map<String, dynamic> toFirestore({String? requestId}) => {
+    'id': id,
+    'date': date,
+    'time': ?time,
+    'endTime': ?endTime,
+    'type': type.wire,
+    'qty': ?qty,
+    'unit': ?unit,
+    'label': ?label,
+    'amountInr': ?amountInr,
+    'category': ?category,
+    'approx': approx,
+    'source': source,
+    'note': ?note,
+    'requestId': ?requestId,
+    'createdAt': ?createdAt,
   };
 
   /// Sort key: date, then time (unknown last), then server time.
@@ -130,4 +163,5 @@ class Event extends Equatable {
   ];
 }
 
+/// Oldest first.
 int compareEvents(Event a, Event b) => a.sortKey.compareTo(b.sortKey);

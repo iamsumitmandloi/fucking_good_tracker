@@ -1,0 +1,221 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {uid} (Firebase Auth UID)
+    // Fields:
+    //   - email: string (optional, <= 254 chars)
+    //   - displayName: string (optional, <= 120 chars)
+    //   - cigBudget: int (optional, 0..100)
+    //   - proteinTargetG: int (optional, 0..500)
+    //   - targetDate: string (optional, empty or YYYY-MM-DD)
+    //   - updatedAt: timestamp | string (optional, string <= 64 chars)
+    //
+    // Subcollection: users/{uid}/events
+    // Document ID: {eventId} (1..128 chars)
+    // Append-only (create + delete only; updates forbidden)
+    // Fields:
+    //   - id: string (required, == eventId)
+    //   - date: string (required, YYYY-MM-DD)
+    //   - time: string | null (optional, HH:mm)
+    //   - endTime: string | null (optional, HH:mm)
+    //   - type: string (required, allowed EventType enum)
+    //   - qty: number | null (optional)
+    //   - unit: string | null (optional, <= 32 chars)
+    //   - label: string | null (optional, <= 500 chars)
+    //   - amountInr: number | null (optional)
+    //   - category: string | null (optional, <= 64 chars)
+    //   - approx: bool (required)
+    //   - source: string (required, 1..64 chars)
+    //   - note: string | null (optional, <= 1000 chars)
+    //   - requestId: string | null (optional, <= 128 chars)
+    //   - createdAt: timestamp | string | null (optional, string <= 64 chars)
+    //
+    // Subcollection: users/{uid}/commitments
+    // Document ID: {commitmentId} (1..128 chars)
+    // Fields:
+    //   - id: string (required, immutable, == commitmentId)
+    //   - weekStart: string (required, YYYY-MM-DD)
+    //   - text: string (required, 1..500 chars)
+    //   - metric: string | null (optional, <= 64 chars)
+    //   - targetCount: number | null (optional, 0..100000)
+    //   - status: string (required, 1..32 chars)
+    //   - createdAt: timestamp | string (required, immutable, string <= 64 chars)
+    //   - updatedAt: timestamp | string (optional, string <= 64 chars)
+    //
+    // Collection: mcpTokens
+    // Document ID: {tokenHash} (SHA-256 hex, ^[a-f0-9]{64}$)
+    // Create + Read/Delete by owner (updates forbidden)
+    // Fields:
+    //   - uid: string (required, == request.auth.uid)
+    //   - label: string (required, 1..60 chars)
+    //   - prefix: string (required, 4..20 chars)
+    //   - createdAt: timestamp | string (required, string <= 64 chars)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isTimestampOrString(val) {
+      return val is timestamp || (val is string && val.size() >= 1 && val.size() <= 64);
+    }
+
+    function isValidDateYmd(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTimeHm(val) {
+      return val is string && val.size() == 5 && val.matches('^\\d{2}:\\d{2}$');
+    }
+
+    function isValidDocId(docId) {
+      return docId is string && docId.size() >= 1 && docId.size() <= 128;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields([
+          'email', 'displayName', 'cigBudget', 'proteinTargetG', 'targetDate', 'updatedAt'
+        ]) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        (!('cigBudget' in data) || (data.cigBudget is int && data.cigBudget >= 0 && data.cigBudget <= 100)) &&
+        (!('proteinTargetG' in data) || (data.proteinTargetG is int && data.proteinTargetG >= 0 && data.proteinTargetG <= 500)) &&
+        (!('targetDate' in data) || (data.targetDate is string && data.targetDate.size() <= 10 && data.targetDate.matches('^$|^\\d{4}-\\d{2}-\\d{2}$'))) &&
+        (!('updatedAt' in data) || isTimestampOrString(data.updatedAt));
+    }
+
+    function isValidEventType(eventType) {
+      return eventType in [
+        'sleep', 'wake', 'weight', 'cigarette', 'tea', 'coffee', 'water_ml',
+        'meal', 'snack', 'supplement', 'bus_board', 'bus_arrive', 'exercise',
+        'steps', 'work', 'study', 'spend', 'energy', 'mood', 'activity',
+        'note', 'void'
+      ];
+    }
+
+    function isValidEvent(data, eventId) {
+      return isValidDocId(eventId) &&
+        hasOnlyAllowedFields([
+          'id', 'date', 'time', 'endTime', 'type', 'qty', 'unit', 'label',
+          'amountInr', 'category', 'approx', 'source', 'note', 'requestId', 'createdAt'
+        ]) &&
+        hasRequiredFields(['id', 'date', 'type', 'approx', 'source']) &&
+        data.id is string && data.id == eventId &&
+        isValidDateYmd(data.date) &&
+        (!('time' in data) || data.time == null || isValidTimeHm(data.time)) &&
+        (!('endTime' in data) || data.endTime == null || isValidTimeHm(data.endTime)) &&
+        data.type is string && isValidEventType(data.type) &&
+        (!('qty' in data) || data.qty == null || data.qty is number) &&
+        (!('unit' in data) || data.unit == null || (data.unit is string && data.unit.size() <= 32)) &&
+        (!('label' in data) || data.label == null || (data.label is string && data.label.size() <= 500)) &&
+        (!('amountInr' in data) || data.amountInr == null || data.amountInr is number) &&
+        (!('category' in data) || data.category == null || (data.category is string && data.category.size() <= 64)) &&
+        data.approx is bool &&
+        data.source is string && data.source.size() >= 1 && data.source.size() <= 64 &&
+        (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 1000)) &&
+        (!('requestId' in data) || data.requestId == null || (data.requestId is string && data.requestId.size() <= 128)) &&
+        (!('createdAt' in data) || data.createdAt == null || isTimestampOrString(data.createdAt));
+    }
+
+    function isValidCommitment(data, commitmentId) {
+      return isValidDocId(commitmentId) &&
+        hasOnlyAllowedFields([
+          'id', 'weekStart', 'text', 'metric', 'targetCount', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['id', 'weekStart', 'text', 'status', 'createdAt']) &&
+        data.id is string && data.id == commitmentId &&
+        isValidDateYmd(data.weekStart) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        (!('metric' in data) || data.metric == null || (data.metric is string && data.metric.size() <= 64)) &&
+        (!('targetCount' in data) || data.targetCount == null || (data.targetCount is number && data.targetCount >= 0 && data.targetCount <= 100000)) &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 32 &&
+        isTimestampOrString(data.createdAt) &&
+        (!('updatedAt' in data) || isTimestampOrString(data.updatedAt));
+    }
+
+    function isValidMcpToken(data, tokenHash) {
+      return tokenHash.matches('^[a-f0-9]{64}$') &&
+        hasOnlyAllowedFields(['uid', 'label', 'prefix', 'createdAt']) &&
+        hasRequiredFields(['uid', 'label', 'prefix', 'createdAt']) &&
+        data.uid is string && uidUnchanged() &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 60 &&
+        data.prefix is string && data.prefix.size() >= 4 && data.prefix.size() <= 20 &&
+        isTimestampOrString(data.createdAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && isValidUser(request.resource.data);
+
+      match /events/{eventId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidEvent(request.resource.data, eventId);
+        allow update: if false;
+      }
+
+      match /commitments/{commitmentId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidCommitment(request.resource.data, commitmentId);
+        allow update: if isOwner(uid) &&
+          isValidCommitment(request.resource.data, commitmentId) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']);
+      }
+    }
+
+    match /mcpTokens/{tokenHash} {
+      allow read, delete: if isDocOwner();
+      allow create: if isAuthenticated() && isValidMcpToken(request.resource.data, tokenHash);
+      allow update: if false;
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

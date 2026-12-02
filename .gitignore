@@ -1,5 +1,6 @@
 # --- Secrets and personal data (never commit) ---
 secrets.json
+service-account*.json
 *.env
 .env*
 fixtures/
@@ -16,6 +17,10 @@ fucking_good_tracker/shit
 *.iml
 .vscode/
 .fvm/
+.firebase/
+mcp-server/node_modules/
+mcp-server/.wrangler/
 
 # --- Build output ---
 app/android/build/
+app/build/

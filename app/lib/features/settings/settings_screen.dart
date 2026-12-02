@@ -1,21 +1,17 @@
-import 'dart:async';
-
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/deps.dart';
-import '../../app/sync_status.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/widgets/app_icon.dart';
 import '../../app/widgets/common.dart';
+import '../../core/agent_skill.dart';
 import '../../core/clock.dart';
-import '../../core/feature_flags.dart';
-import '../../core/formatters.dart';
+import '../../data/firebase/auth_repository.dart';
 import '../../data/repo/settings_repository.dart';
 import 'settings_cubit.dart';
-import 'voice_model_section.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -37,39 +33,46 @@ class _SettingsView extends StatelessWidget {
     final d = context.dims;
     return Scaffold(
       body: SafeArea(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(d.screenH, 8, d.screenH, 32),
-          children: [
-            Row(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(d.screenH, 8, d.screenH, 32),
               children: [
-                IconButton(
-                  tooltip: 'Back',
-                  onPressed: () => context.pop(),
-                  icon: Transform.flip(
-                    flipX: true,
-                    child: AppIcon(
-                      AppIcons.chevron,
-                      color: context.colors.textMuted,
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Back',
+                      onPressed: () {
+                        if (context.canPop()) {
+                          context.pop();
+                        } else {
+                          context.go('/day');
+                        }
+                      },
+                      icon: Transform.flip(
+                        flipX: true,
+                        child: AppIcon(
+                          AppIcons.chevron,
+                          color: context.colors.textMuted,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 4),
+                    Text('Settings', style: context.text.h2),
+                  ],
                 ),
-                const SizedBox(width: 4),
-                Text('Settings', style: context.text.h2),
+                const SizedBox(height: 12),
+                const _AccountSection(),
+                const SizedBox(height: 12),
+                const _McpSection(),
+                const SizedBox(height: 12),
+                const _PreferencesSection(),
+                const SizedBox(height: 12),
+                const _DataSection(),
               ],
             ),
-            if (FeatureFlags.logging) ...[
-              const SizedBox(height: 12),
-              VoiceModelSection(
-                repository: context.read<AppDeps>().voiceModels,
-              ),
-            ],
-            const SizedBox(height: 12),
-            const _ConnectionSection(),
-            const SizedBox(height: 12),
-            const _SyncSection(),
-            const SizedBox(height: 12),
-            const _PreferencesSection(),
-          ],
+          ),
         ),
       ),
     );
@@ -87,213 +90,197 @@ class _SectionTitle extends StatelessWidget {
   );
 }
 
-class _ConnectionSection extends StatefulWidget {
-  const _ConnectionSection();
-
-  @override
-  State<_ConnectionSection> createState() => _ConnectionSectionState();
-}
-
-class _ConnectionSectionState extends State<_ConnectionSection> {
-  final _url = TextEditingController();
-  final _token = TextEditingController();
-  bool _urlLoaded = false;
-
-  @override
-  void dispose() {
-    _url.dispose();
-    _token.dispose();
-    super.dispose();
-  }
+class _AccountSection extends StatelessWidget {
+  const _AccountSection();
 
   @override
   Widget build(BuildContext context) {
-    final cubit = context.read<SettingsCubit>();
-    return BlocConsumer<SettingsCubit, SettingsState>(
-      listenWhen: (a, b) => a.url != b.url,
-      listener: (_, s) {
-        if (!_urlLoaded) {
-          _url.text = s.url;
-          _urlLoaded = true;
-        }
-      },
-      builder: (context, s) {
-        final c = context.colors;
-        return AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const _SectionTitle('Sheet connection'),
-              TextField(
-                controller: _url,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                style: context.text.bodyS.copyWith(color: c.text),
-                decoration: const InputDecoration(
-                  labelText: 'Web app URL (/exec)',
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _token,
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                style: context.text.bodyS.copyWith(color: c.text),
-                decoration: InputDecoration(
-                  labelText: 'Token',
-                  hintText: s.hasToken
-                      ? '•••• saved · type to replace'
-                      : 'Paste token',
-                  floatingLabelBehavior: FloatingLabelBehavior.always,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: PrimaryButton(
-                      label: 'Save',
-                      onPressed: () async {
-                        await cubit.saveConnection(
-                          url: _url.text,
-                          token: _token.text,
-                        );
-                        _token.clear();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Saved')),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlineButton(
-                    label: s.test == TestStatus.running
-                        ? 'Testing…'
-                        : 'Test connection',
-                    height: 48,
-                    radius: 14,
-                    onPressed: s.test == TestStatus.running
-                        ? null
-                        : () => unawaited(cubit.testConnection()),
-                  ),
-                ],
-              ),
-              if (s.testMessage != null) ...[
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: s.test == TestStatus.ok ? c.accent : c.warn,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        s.test == TestStatus.ok
-                            ? 'OK · ${s.testMessage}'
-                            : s.testMessage!,
-                        style: context.text.caption.copyWith(
-                          color: s.test == TestStatus.ok ? c.accent : c.warn,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _SyncSection extends StatelessWidget {
-  const _SyncSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final sync = context.watch<SyncStatusCubit>().state;
-    final log = context.select<SettingsCubit, List<String>>((c) => c.state.log);
+    final user = context.select<SettingsCubit, AuthUser?>((c) => c.state.user);
     final c = context.colors;
-    final last = sync.lastSyncAt == null
-        ? dash
-        : formatTime(sync.lastSyncAt!.toUtc().add(istOffset));
     return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          const _SectionTitle('Sync'),
-          _Row(
-            'Waiting to send',
-            sync.pending == 0 ? 'Nothing' : '${sync.pending}',
-            color: sync.pending == 0 ? null : c.warn,
-          ),
-          _Row('Last synced', last),
-          _Row(
-            'Connection',
-            sync.online ? 'Online' : 'Offline',
-            color: sync.online ? null : c.warn,
-          ),
-          if (sync.lastError != null)
-            _Row('Last error', sync.lastError!, color: c.warn),
-          const SizedBox(height: 10),
-          OutlineButton(
-            label: 'Sync now',
-            onPressed: () => unawaited(context.read<SettingsCubit>().syncNow()),
-          ),
-          if (log.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text('Log', style: context.text.caption),
-            const SizedBox(height: 4),
-            for (final line in log.take(8))
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Text(
-                  line.replaceFirst('T', ' '),
-                  style: context.text.caption.copyWith(color: c.textDim),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SectionTitle('Account'),
+                Text(
+                  user?.email ?? user?.uid ?? 'Not signed in',
+                  style: context.text.bodyS,
                 ),
-              ),
-          ],
+                if (user?.displayName != null && user!.displayName!.isNotEmpty)
+                  Text(
+                    user.displayName!,
+                    style: context.text.caption.copyWith(color: c.textDim),
+                  ),
+              ],
+            ),
+          ),
+          OutlinedButton(
+            onPressed: () => context.read<SettingsCubit>().signOut(),
+            child: const Text('Sign out'),
+          ),
         ],
       ),
     );
   }
 }
 
-class _Row extends StatelessWidget {
-  const _Row(this.label, this.value, {this.color});
-  final String label;
-  final String value;
-  final Color? color;
+class _McpSection extends StatefulWidget {
+  const _McpSection();
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 4),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: Text(label, style: context.text.caption)),
-        const SizedBox(width: 12),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: context.text.caption.copyWith(
-              color: color ?? context.colors.text,
+  State<_McpSection> createState() => _McpSectionState();
+}
+
+class _McpSectionState extends State<_McpSection> {
+  final _label = TextEditingController(text: 'Claude / ChatGPT');
+
+  @override
+  void dispose() {
+    _label.dispose();
+    super.dispose();
+  }
+
+  Future<void> _copy(String text, String toast) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(toast)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<SettingsCubit>().state;
+    final cubit = context.read<SettingsCubit>();
+    final c = context.colors;
+    final t = context.text;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _SectionTitle('AI Agent Connection (MCP)'),
+          Text(
+            'Paste the MCP URL into Claude or ChatGPT (OAuth 2.1 supported), or generate a Bearer token for Claude Code / Cursor / curl.',
+            style: t.caption.copyWith(color: c.textMuted),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: c.surface2,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    defaultMcpEndpoint,
+                    style: t.caption.copyWith(color: c.text),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _copy(defaultMcpEndpoint, 'MCP URL copied.'),
+                  child: const Text('Copy URL'),
+                ),
+              ],
             ),
           ),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _label,
+                  decoration: const InputDecoration(
+                    labelText: 'Token label',
+                    hintText: 'Claude Phone',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 46,
+                child: FilledButton(
+                  onPressed: state.busy
+                      ? null
+                      : () => cubit.generateMcpToken(label: _label.text),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: c.accent,
+                    foregroundColor: c.bg,
+                  ),
+                  child: const Text('New token'),
+                ),
+              ),
+            ],
+          ),
+          if (state.newRawToken != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: c.surface2,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.accent),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Copy this Bearer token now — it will not be shown again:',
+                    style: t.caption.copyWith(color: c.accent),
+                  ),
+                  const SizedBox(height: 4),
+                  SelectableText(state.newRawToken!, style: t.bodyS),
+                  const SizedBox(height: 6),
+                  OutlinedButton(
+                    onPressed: () =>
+                        _copy(state.newRawToken!, 'Bearer token copied.'),
+                    child: const Text('Copy token'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (state.tokens.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            for (final tok in state.tokens)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(tok.label, style: t.bodyS),
+                subtitle: Text(
+                  tok.prefix,
+                  style: t.caption.copyWith(color: c.textDim),
+                ),
+                trailing: TextButton(
+                  onPressed: state.busy
+                      ? null
+                      : () => cubit.revokeMcpToken(tok.hash),
+                  child: Text('Revoke', style: TextStyle(color: c.warn)),
+                ),
+              ),
+          ],
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: () => _copy(
+              startingAgainSkillMarkdown,
+              'Agent Skill rules copied to clipboard.',
+            ),
+            child: const Text('Copy Agent Skill Rules (SKILL.md)'),
+          ),
+          if (state.statusMessage != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              state.statusMessage!,
+              style: t.caption.copyWith(color: c.textMuted),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _PreferencesSection extends StatelessWidget {
@@ -311,15 +298,15 @@ class _PreferencesSection extends StatelessWidget {
         children: [
           const _SectionTitle('Preferences'),
           _Tappable(
-            label: 'Interview target date',
-            value: s.targetDate,
+            label: 'Target date',
+            value: s.targetDate.isEmpty ? 'Not set' : s.targetDate,
             onTap: () async {
               final initial = parseDate(s.targetDate) ?? DateTime.now();
               final picked = await showDatePicker(
                 context: context,
                 initialDate: initial,
                 firstDate: DateTime(2024),
-                lastDate: DateTime(2030),
+                lastDate: DateTime(2032),
               );
               if (picked != null) {
                 await cubit.update(
@@ -338,30 +325,127 @@ class _PreferencesSection extends StatelessWidget {
             onChanged: (v) => cubit.update(s.copyWith(cigBudget: v)),
           ),
           _NumberField(
-            label: 'Cigarette price ₹',
-            value: s.cigPrice.round(),
-            onChanged: (v) => cubit.update(s.copyWith(cigPrice: v.toDouble())),
-          ),
-          _NumberField(
-            label: 'Tea price ₹',
-            value: s.teaPrice.round(),
-            onChanged: (v) => cubit.update(s.copyWith(teaPrice: v.toDouble())),
-          ),
-          _NumberField(
-            label: 'Breakfast protein target g',
+            label: 'Breakfast protein target (g)',
             value: s.proteinTargetG,
             onChanged: (v) => cubit.update(s.copyWith(proteinTargetG: v)),
           ),
-          _NumberField(
-            label: 'Bus mode cards per run',
-            value: s.busRunSize,
-            onChanged: (v) =>
-                cubit.update(s.copyWith(busRunSize: v.clamp(1, 50))),
+        ],
+      ),
+    );
+  }
+}
+
+class _DataSection extends StatefulWidget {
+  const _DataSection();
+
+  @override
+  State<_DataSection> createState() => _DataSectionState();
+}
+
+class _DataSectionState extends State<_DataSection> {
+  Future<void> _export() async {
+    final json = await context.read<SettingsCubit>().exportEventsJson();
+    await Clipboard.setData(ClipboardData(text: json));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Events JSON copied to clipboard.')),
+    );
+  }
+
+  Future<void> _importDialog() async {
+    final ctrl = TextEditingController();
+    final cubit = context.read<SettingsCubit>();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Import Events JSON'),
+        content: SizedBox(
+          width: 440,
+          child: TextField(
+            controller: ctrl,
+            maxLines: 8,
+            decoration: const InputDecoration(
+              hintText:
+                  'Paste JSON array of events (e.g. events_backfill.json)',
+            ),
           ),
-          const SizedBox(height: 8),
-          _SupplementsEditor(
-            items: s.supplements,
-            onChanged: (list) => cubit.update(s.copyWith(supplements: list)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Import'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && ctrl.text.trim().isNotEmpty) {
+      try {
+        await cubit.importEventsJson(ctrl.text);
+      } on Object catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('Import failed: $e')));
+        }
+      }
+    }
+    ctrl.dispose();
+  }
+
+  Future<void> _confirmDelete() async {
+    final cubit = context.read<SettingsCubit>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete all events?'),
+        content: const Text(
+          'This permanently deletes all logged events in your account.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete all'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await cubit.deleteAllEvents();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _SectionTitle('Your Data'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: _importDialog,
+                child: const Text('Import JSON'),
+              ),
+              OutlinedButton(
+                onPressed: _export,
+                child: const Text('Export JSON'),
+              ),
+              OutlinedButton(
+                onPressed: _confirmDelete,
+                child: Text('Delete all data', style: TextStyle(color: c.warn)),
+              ),
+            ],
           ),
         ],
       ),
@@ -418,98 +502,14 @@ class _NumberField extends StatelessWidget {
             textAlign: TextAlign.right,
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            style: context.text.label,
-            decoration: const InputDecoration(
-              isDense: true,
-              contentPadding: EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 10,
-              ),
-            ),
-            onFieldSubmitted: (t) {
-              final v = int.tryParse(t);
-              if (v != null) onChanged(v);
+            decoration: const InputDecoration(isDense: true),
+            onFieldSubmitted: (raw) {
+              final v = int.tryParse(raw);
+              if (v != null && v != value) onChanged(v);
             },
           ),
         ),
       ],
     ),
   );
-}
-
-class _SupplementsEditor extends StatefulWidget {
-  const _SupplementsEditor({required this.items, required this.onChanged});
-  final List<String> items;
-  final ValueChanged<List<String>> onChanged;
-
-  @override
-  State<_SupplementsEditor> createState() => _SupplementsEditorState();
-}
-
-class _SupplementsEditorState extends State<_SupplementsEditor> {
-  final _add = TextEditingController();
-
-  @override
-  void dispose() {
-    _add.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final t = _add.text.trim();
-    if (t.isEmpty || widget.items.contains(t)) return;
-    widget.onChanged([...widget.items, t]);
-    _add.clear();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Supplements checklist', style: context.text.bodyS),
-        const SizedBox(height: 8),
-        if (widget.items.isEmpty)
-          Text(
-            'None yet. The Today tile shows "—" until you add some.',
-            style: context.text.caption,
-          ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final s in widget.items)
-              InputChip(
-                label: Text(
-                  s,
-                  style: context.text.caption.copyWith(color: c.text),
-                ),
-                backgroundColor: c.surface2,
-                side: BorderSide(color: c.border),
-                onDeleted: () => widget.onChanged([...widget.items]..remove(s)),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _add,
-                style: context.text.bodyS.copyWith(color: c.text),
-                decoration: const InputDecoration(
-                  hintText: 'Add a supplement',
-                  isDense: true,
-                ),
-                onSubmitted: (_) => _submit(),
-              ),
-            ),
-            const SizedBox(width: 8),
-            OutlineButton(label: 'Add', onPressed: _submit),
-          ],
-        ),
-      ],
-    );
-  }
 }
