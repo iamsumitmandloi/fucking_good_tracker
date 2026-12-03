@@ -18,6 +18,7 @@ export interface FirestoreEventDoc {
   approx: boolean;
   source: string;
   note?: string | null;
+  trigger?: string | null;
   requestId?: string | null;
   createdAt?: string | null;
 }

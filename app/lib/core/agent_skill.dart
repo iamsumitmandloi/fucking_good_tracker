@@ -24,4 +24,12 @@ You turn natural conversation or voice transcripts into structured events in the
    Never duplicate or silently overwrite. Call `fix_event` with the target event ID (which logs a `void` row and optional replacement).
 7. **Preview before bulk save, keep tokens low:**
    Propose a concise 1-line-per-entry preview when extracting from a long chat, pass a unique `request_id` to `log_events`, and use `get_brief` instead of requesting raw event dumps.
+8. **One-offs stay out of daily burn:**
+   Bills (electricity, phone) use category `bills`; rare purchases (subscription, repair, salon, ticket) use `one_off`.
+9. **Commute = trip + fare:**
+   `commute` (time = pickup, end_time = drop, label = `bus`/`rapido_bike`/`rapido_car`/`auto`/`uber`) plus a separate `spend` with category `transport`.
+10. **Cigarette trigger (optional):**
+   `trigger` on `cigarette` only: `tea`, `food`, `stress`, `bored`, `social`, `commute`, `habit`, `other`.
+11. **Private check-ins:**
+   `cd` (qty 1, no label), `screen_time` (qty = minutes, label = app), `job_action` (label = applied/called/interview/followup/offer, note = company), `drink` for non-tea drinks.
 ''';

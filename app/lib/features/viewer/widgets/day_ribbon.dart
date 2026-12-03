@@ -27,7 +27,7 @@ class DayRibbon extends StatelessWidget {
 
   /// Lane heights, in [Lane] order.
   static const laneH = [22.0, 22.0, 30.0, 26.0, 30.0];
-  static const laneNames = ['Sleep', 'Bus', 'Smoke', 'Food', '₹ spent'];
+  static const laneNames = ['Sleep', 'Commute', 'Smoke', 'Food', '₹ spent'];
 
   static double get height => axisH + laneH.reduce((a, b) => a + b);
 

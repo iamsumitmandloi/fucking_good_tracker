@@ -176,7 +176,7 @@ DayView dayView(List<Event> events, String date) {
     () {
       final avg = w.commuteAvg;
       if (commute == null) {
-        return const Kpi('Commute', 'Off day', 'no bus legs');
+        return const Kpi('Commute', 'Off day', 'no trips logged');
       }
       final diff = avg == null ? 0.0 : commute - avg;
       return Kpi(
@@ -212,7 +212,7 @@ DayView dayView(List<Event> events, String date) {
 
   for (final l in w.legs[i]) {
     final text =
-        'Bus ${hhmmOf(l.board)} → ${hhmmOf(l.arrive)} · ${l.minutes} min';
+        '${l.name} ${hhmmOf(l.board)} → ${hhmmOf(l.arrive)} · ${l.minutes} min';
     marks.add(
       RibbonMark(
         lane: Lane.bus,
@@ -226,7 +226,7 @@ DayView dayView(List<Event> events, String date) {
       DayEntry(
         l.board,
         EntryKind.bus,
-        'Bus → ${hhmmOf(l.arrive)} (${l.minutes} min)',
+        '${l.name} → ${hhmmOf(l.arrive)} (${l.minutes} min)',
       ),
     );
   }
@@ -294,6 +294,7 @@ DayView dayView(List<Event> events, String date) {
     } else if (e.type == EventType.cigarette ||
         e.type == EventType.sleep ||
         e.isBus ||
+        (e.type == EventType.commute && e.timed && e.endTime != null) ||
         e.type == EventType.spend) {
       continue; // handled above (or a spend row without an amount)
     } else if (m == null) {
@@ -348,12 +349,37 @@ String _name(Event e) {
       return (l == null || l.isEmpty) ? 'Coffee' : l;
     case EventType.note:
       return (l == null || l.isEmpty) ? (e.note ?? 'Note') : l;
+    case EventType.cd:
+      return 'cd';
+    case EventType.screenTime:
+      final mins = e.qty == null
+          ? 'Screen time'
+          : '${trimNum(e.qty)} min screen';
+      return (l == null || l.isEmpty) ? mins : '$mins · $l';
+    case EventType.jobAction:
+      final kind = (l == null || l.isEmpty) ? 'Job action' : _cap(l);
+      final who = e.note?.trim();
+      return (who == null || who.isEmpty) ? kind : '$kind · $who';
+    case EventType.commute:
+      final mode = (l == null || l.isEmpty)
+          ? 'Commute'
+          : _cap(l.replaceAll('_', ' '));
+      return e.endTime == null ? mode : '$mode → ${e.endTime}';
+    case EventType.cigarette:
+      final n = e.qty == null
+          ? 'Cigarette'
+          : '${trimNum(e.qty)} ${_cigWord(e.qty!)}';
+      final t = e.trigger?.trim();
+      return (t == null || t.isEmpty) ? n : '$n · $t';
     default:
       if (l != null && l.isNotEmpty) return l;
       final t = e.type.wire.replaceAll('_', ' ');
       return '${t[0].toUpperCase()}${t.substring(1)}';
   }
 }
+
+String _cap(String s) =>
+    s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
 
 /// "Tue 17 Nov".
 String dayLabel(String date) => dayHeader(parseDate(date)!);

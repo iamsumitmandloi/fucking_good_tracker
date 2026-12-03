@@ -51,7 +51,20 @@ export interface BriefSummary {
     sleepNights: number;
     stepsAvg: number | null;
     studyMinutes: number | null;
+    /** Days in window on which the cig count was within the budget (default 5). */
+    cigDaysWithinBudget: number | null;
+    commuteSpendInr: number | null;
+    deliverySpendInr: number | null;
+    cdCount: number | null;
+    screenTimeAvgMin: number | null;
+    jobActions: number | null;
+    weightStartKg: number | null;
+    weightEndKg: number | null;
   };
+  cigTriggers: Record<string, number> | null;
+  jobActionsByKind: Record<string, number> | null;
+  /** One row per day, like the sheet's Daily Review. Missing = null, never 0. */
+  daily: DailyRow[];
   quality: {
     approxEvents: number;
     untimedEvents: number;
@@ -64,6 +77,104 @@ export interface BriefSummary {
     type: string;
     summary: string;
   }>;
+}
+
+export interface DailyRow {
+  date: string;
+  cigarettes: number | null;
+  spendInr: number | null;
+  oneOffInr: number | null;
+  steps: number | null;
+  weightKg: number | null;
+  sleepH: number | null;
+  studyMin: number | null;
+  screenTimeMin: number | null;
+  cd: number | null;
+}
+
+export const ONE_OFF_CATEGORIES = new Set(['bills', 'one_off']);
+const DELIVERY_CATEGORIES = new Set(['delivery', 'food_delivery', 'quick_commerce']);
+
+export function isOneOffSpend(e: FirestoreEventDoc): boolean {
+  return e.category != null && ONE_OFF_CATEGORIES.has(e.category);
+}
+
+function r1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+function r2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): DailyRow[] {
+  const byDate = new Map<string, FirestoreEventDoc[]>();
+  for (const e of clean) {
+    const list = byDate.get(e.date);
+    if (list) list.push(e);
+    else byDate.set(e.date, [e]);
+  }
+  return days.map((date) => {
+    const evs = byDate.get(date) ?? [];
+    let cigs: number | null = null;
+    let spend: number | null = null;
+    let oneOff: number | null = null;
+    let steps: number | null = null;
+    let weight: number | null = null;
+    let weightKey = '';
+    let sleep: number | null = null;
+    let study: number | null = null;
+    let screen: number | null = null;
+    let cd: number | null = null;
+    for (const e of evs) {
+      switch (e.type) {
+        case 'cigarette':
+          cigs = (cigs ?? 0) + (e.qty ?? 1);
+          break;
+        case 'spend':
+          if (e.amountInr != null) {
+            if (isOneOffSpend(e)) oneOff = (oneOff ?? 0) + e.amountInr;
+            else spend = (spend ?? 0) + e.amountInr;
+          }
+          break;
+        case 'steps':
+          if (e.qty != null) steps = Math.max(steps ?? 0, e.qty);
+          break;
+        case 'weight': {
+          // Latest reading of the day wins.
+          const k = `${e.time ?? '00:00'} ${e.createdAt ?? ''}`;
+          if (e.qty != null && k >= weightKey) {
+            weight = e.qty;
+            weightKey = k;
+          }
+          break;
+        }
+        case 'sleep':
+          if (e.qty != null) sleep = (sleep ?? 0) + e.qty;
+          break;
+        case 'study':
+          study = (study ?? 0) + (e.qty ?? 0);
+          break;
+        case 'screen_time':
+          if (e.qty != null) screen = (screen ?? 0) + e.qty;
+          break;
+        case 'cd':
+          cd = (cd ?? 0) + (e.qty ?? 1);
+          break;
+      }
+    }
+    return {
+      date,
+      cigarettes: cigs == null ? null : r1(cigs),
+      spendInr: spend == null ? null : r2(spend),
+      oneOffInr: oneOff == null ? null : r2(oneOff),
+      steps,
+      weightKg: weight,
+      sleepH: sleep == null ? null : r1(sleep),
+      studyMin: study == null ? null : Math.round(study),
+      screenTimeMin: screen == null ? null : Math.round(screen),
+      cd,
+    };
+  });
 }
 
 export function formatEventSummary(e: FirestoreEventDoc): string {
@@ -84,9 +195,10 @@ export function buildBrief(
   commitments: FirestoreCommitmentDoc[],
   days = 7,
   endDate = istToday(),
+  cigBudget = 5,
 ): BriefSummary {
   const clean = effectiveEvents(rawEvents);
-  const windowDays = dateRangeEnding(endDate, Math.max(1, Math.min(30, days)));
+  const windowDays = dateRangeEnding(endDate, Math.max(1, Math.min(31, days)));
   const daySet = new Set(windowDays);
   const inWindow = clean.filter((e) => daySet.has(e.date));
 
@@ -108,6 +220,13 @@ export function buildBrief(
   let approxEvents = 0;
   let untimedEvents = 0;
   const maxStepsByDay = new Map<string, number>();
+  let commuteSpend = 0;
+  let hasCommuteSpend = false;
+  let deliverySpend = 0;
+  let hasDeliverySpend = false;
+  let jobActions = 0;
+  const cigTriggers: Record<string, number> = {};
+  const jobKinds: Record<string, number> = {};
 
   for (const e of inWindow) {
     if (e.approx) approxEvents++;
@@ -116,6 +235,9 @@ export function buildBrief(
       case 'cigarette':
         hasCigs = true;
         cigs += e.qty ?? 1;
+        if (e.trigger) {
+          cigTriggers[e.trigger] = (cigTriggers[e.trigger] ?? 0) + (e.qty ?? 1);
+        }
         break;
       case 'tea':
         hasTea = true;
@@ -129,9 +251,23 @@ export function buildBrief(
           } else {
             hasDaySpend = true;
             daySpend += e.amountInr;
+            if (e.category === 'transport') {
+              hasCommuteSpend = true;
+              commuteSpend += e.amountInr;
+            }
+            if (e.category && DELIVERY_CATEGORIES.has(e.category)) {
+              hasDeliverySpend = true;
+              deliverySpend += e.amountInr;
+            }
           }
         }
         break;
+      case 'job_action': {
+        jobActions += e.qty ?? 1;
+        const kind = (e.label ?? 'other').toLowerCase();
+        jobKinds[kind] = (jobKinds[kind] ?? 0) + (e.qty ?? 1);
+        break;
+      }
       case 'sleep':
         if (e.qty != null) {
           sleepTotal += e.qty;
@@ -152,6 +288,11 @@ export function buildBrief(
   }
 
   const stepsVals = Array.from(maxStepsByDay.values());
+  const daily = buildDailyRows(clean, windowDays);
+  const cigDays = daily.filter((d) => d.cigarettes != null);
+  const cdDays = daily.filter((d) => d.cd != null);
+  const screenDays = daily.filter((d) => d.screenTimeMin != null);
+  const weightDays = daily.filter((d) => d.weightKg != null);
   const activeCommitment =
     commitments
       .filter((c) => c.status === 'active')
@@ -184,7 +325,30 @@ export function buildBrief(
             )
           : null,
       studyMinutes: hasStudy ? Math.round(studyMin) : null,
+      cigDaysWithinBudget:
+        cigDays.length > 0
+          ? cigDays.filter((d) => (d.cigarettes ?? 0) <= cigBudget).length
+          : null,
+      commuteSpendInr: hasCommuteSpend ? r2(commuteSpend) : null,
+      deliverySpendInr: hasDeliverySpend ? r2(deliverySpend) : null,
+      cdCount:
+        cdDays.length > 0
+          ? cdDays.reduce((a, d) => a + (d.cd ?? 0), 0)
+          : null,
+      screenTimeAvgMin:
+        screenDays.length > 0
+          ? Math.round(
+              screenDays.reduce((a, d) => a + (d.screenTimeMin ?? 0), 0) /
+                screenDays.length,
+            )
+          : null,
+      jobActions: Object.keys(jobKinds).length > 0 ? jobActions : null,
+      weightStartKg: weightDays[0]?.weightKg ?? null,
+      weightEndKg: weightDays[weightDays.length - 1]?.weightKg ?? null,
     },
+    cigTriggers: Object.keys(cigTriggers).length > 0 ? cigTriggers : null,
+    jobActionsByKind: Object.keys(jobKinds).length > 0 ? jobKinds : null,
+    daily,
     quality: { approxEvents, untimedEvents },
     activeCommitment,
     recentEvents: inWindow.slice(-8).map((e) => ({

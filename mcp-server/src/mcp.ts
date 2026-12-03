@@ -27,6 +27,24 @@ export const ALLOWED_TYPES = new Set([
   'activity',
   'note',
   'void',
+  // Added 2026-12-02 (sheet parity + daily check-in)
+  'drink',
+  'commute',
+  'cd',
+  'screen_time',
+  'job_action',
+]);
+
+/** Allowed values for the optional cigarette `trigger` field. */
+export const CIG_TRIGGERS = new Set([
+  'tea',
+  'food',
+  'stress',
+  'bored',
+  'social',
+  'commute',
+  'habit',
+  'other',
 ]);
 
 export interface TrackerBackend {
@@ -55,6 +73,7 @@ interface RawEventInput {
   approx?: boolean;
   source?: string;
   note?: string | null;
+  trigger?: string | null;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -89,6 +108,15 @@ export function normalizeEventInput(
       error: `events[${index}]: amount_inr is only allowed on spend events (separate consumption and payment into two rows)`,
     };
   }
+  const triggerRaw = raw.trigger ? String(raw.trigger).trim().toLowerCase() : null;
+  if (triggerRaw && type !== 'cigarette') {
+    return { error: `events[${index}]: trigger is only allowed on cigarette events` };
+  }
+  if (triggerRaw && !CIG_TRIGGERS.has(triggerRaw)) {
+    return {
+      error: `events[${index}]: trigger must be one of ${Array.from(CIG_TRIGGERS).join(', ')}`,
+    };
+  }
   const safeReq = requestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
   const id = raw.id?.trim() || `mcp_${safeReq}_${index}`;
   return {
@@ -106,6 +134,7 @@ export function normalizeEventInput(
       approx: Boolean(raw.approx),
       source: (raw.source ?? 'mcp').slice(0, 64) || 'mcp',
       note: raw.note ?? null,
+      ...(triggerRaw ? { trigger: triggerRaw } : {}),
       requestId,
       createdAt: nowIso,
     },
@@ -116,7 +145,7 @@ const TOOLS = [
   {
     name: 'log_events',
     description:
-      'Log one or more structured events from the user conversation. Separate activity and spend rows (amount_inr only on spend). Plans are never events. Missing fields stay null; mark guesses approx=true.',
+      'Log one or more structured events from the user conversation. Separate activity and spend rows (amount_inr only on spend). Plans are never events. Missing fields stay null; mark guesses approx=true. Types: drink (non-tea/coffee drinks), commute (label=mode, e.g. rapido_car/bus/auto; pair with a spend row category=transport), cd (private; qty=1, no label), screen_time (qty=minutes, label=app), job_action (label=applied/called/interview/followup/offer, note=company). One-off or bill spends use category one_off or bills so they stay out of daily burn.',
     inputSchema: {
       type: 'object',
       required: ['request_id', 'events'],
@@ -149,6 +178,11 @@ const TOOLS = [
               approx: { type: 'boolean' },
               source: { type: 'string' },
               note: { type: ['string', 'null'] },
+              trigger: {
+                type: ['string', 'null'],
+                enum: [...Array.from(CIG_TRIGGERS), null],
+                description: 'Only on type="cigarette": what set it off',
+              },
             },
           },
         },
@@ -180,7 +214,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        days: { type: 'integer', minimum: 1, maximum: 30, default: 7 },
+        days: { type: 'integer', minimum: 1, maximum: 31, default: 7 },
         end_date: { type: 'string', description: 'yyyy-MM-dd (IST), defaults to today' },
       },
     },

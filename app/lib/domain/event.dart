@@ -20,6 +20,7 @@ class Event extends Equatable {
     this.approx = false,
     this.source = 'app',
     this.note,
+    this.trigger,
     this.createdAt,
   });
 
@@ -40,6 +41,9 @@ class Event extends Equatable {
   final bool approx;
   final String source;
   final String? note;
+
+  /// Cigarette only: what set it off (tea, food, stress, bored, social, commute, habit, other).
+  final String? trigger;
 
   /// ISO UTC, set by the server.
   final String? createdAt;
@@ -69,6 +73,7 @@ class Event extends Equatable {
       approx: cellBool(row['approx']),
       source: cellStrOrNull(row['source']) ?? 'app',
       note: cellStrOrNull(row['note']),
+      trigger: cellStrOrNull(row['trigger']),
       createdAt: createdIso,
     );
   }
@@ -99,6 +104,7 @@ class Event extends Equatable {
     'approx': approx,
     'source': source,
     'note': ?note,
+    'trigger': ?trigger,
     'created_at': ?createdAt,
   };
 
@@ -117,6 +123,7 @@ class Event extends Equatable {
     'approx': approx,
     'source': source,
     'note': ?note,
+    'trigger': ?trigger,
     'requestId': ?requestId,
     'createdAt': ?createdAt,
   };
@@ -141,6 +148,7 @@ class Event extends Equatable {
     approx: approx,
     source: source,
     note: note ?? this.note,
+    trigger: trigger,
     createdAt: createdAt,
   );
 
@@ -159,6 +167,7 @@ class Event extends Equatable {
     approx,
     source,
     note,
+    trigger,
     createdAt,
   ];
 }

@@ -24,3 +24,6 @@ mcp-server/.wrangler/
 # --- Build output ---
 app/android/build/
 app/build/
+
+# --- Backfill exports: live personal data from the sheet (never commit) ---
+backfill/*.json

@@ -341,3 +341,72 @@ test('OAuth 2.1 DCR + PKCE S256 + refresh token flow', async () => {
     'uid_123',
   );
 });
+
+test('new types, cig trigger and daily brief rows', async () => {
+  const db = new MemoryBackend();
+  const call = (id: number, name: string, args: Record<string, unknown>) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u2',
+      db,
+      NOW,
+    );
+  const payload = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+  const isErr = (r: unknown) => (r as { result: { isError?: boolean } }).result.isError === true;
+
+  // trigger only on cigarettes, only known values
+  assert.ok(isErr(await call(1, 'log_events', {
+    request_id: 't1',
+    events: [{ date: '2026-11-16', type: 'tea', trigger: 'stress' }],
+  })));
+  assert.ok(isErr(await call(2, 'log_events', {
+    request_id: 't2',
+    events: [{ date: '2026-11-16', type: 'cigarette', trigger: 'vibes' }],
+  })));
+
+  const ok = await call(3, 'log_events', {
+    request_id: 't3',
+    events: [
+      { id: 'c1', date: '2026-11-16', time: '10:00', type: 'cigarette', qty: 2, trigger: 'Tea' },
+      { id: 'c2', date: '2026-11-17', time: '18:00', type: 'cigarette', qty: 6, trigger: 'stress' },
+      { id: 'r1', date: '2026-11-17', time: '09:54', type: 'commute', label: 'rapido_car' },
+      { id: 's1', date: '2026-11-17', time: '09:54', type: 'spend', amount_inr: 661, category: 'transport' },
+      { id: 's2', date: '2026-11-17', type: 'spend', amount_inr: 650, category: 'one_off', label: 'salon' },
+      { id: 's3', date: '2026-11-16', type: 'spend', amount_inr: 215.69, category: 'food_delivery' },
+      { id: 'd1', date: '2026-11-17', type: 'drink', label: 'Yakult' },
+      { id: 'x1', date: '2026-11-17', time: '23:30', type: 'cd', qty: 1 },
+      { id: 'st1', date: '2026-11-17', type: 'screen_time', qty: 130, label: 'instagram' },
+      { id: 'j1', date: '2026-11-17', type: 'job_action', label: 'applied', note: 'Acme' },
+      { id: 'j2', date: '2026-11-17', type: 'job_action', label: 'applied', note: 'Beta' },
+      { id: 'w1', date: '2026-11-16', type: 'weight', qty: 88.2 },
+      { id: 'w2', date: '2026-11-17', type: 'weight', qty: 87.4 },
+    ],
+  });
+  assert.equal(payload(ok).added, 13);
+  const stored = (await db.listEvents('u2')).find((e) => e.id === 'c1');
+  assert.equal(stored?.trigger, 'tea');
+
+  const brief = payload(await call(4, 'get_brief', { days: 3, end_date: '2026-11-17' }));
+  assert.equal(brief.totals.cigarettes, 8);
+  assert.equal(brief.totals.cigDaysWithinBudget, 1);
+  assert.equal(brief.totals.dayToDaySpendInr, 876.69);
+  assert.equal(brief.totals.oneOffOrBillsInr, 650);
+  assert.equal(brief.totals.commuteSpendInr, 661);
+  assert.equal(brief.totals.deliverySpendInr, 215.69);
+  assert.equal(brief.totals.cdCount, 1);
+  assert.equal(brief.totals.screenTimeAvgMin, 130);
+  assert.equal(brief.totals.jobActions, 2);
+  assert.equal(brief.totals.weightStartKg, 88.2);
+  assert.equal(brief.totals.weightEndKg, 87.4);
+  assert.deepEqual(brief.cigTriggers, { tea: 2, stress: 6 });
+  assert.deepEqual(brief.jobActionsByKind, { applied: 2 });
+  assert.equal(brief.daily.length, 3);
+  // Missing day stays null, never 0
+  assert.equal(brief.daily[0].date, '2026-11-15');
+  assert.equal(brief.daily[0].cigarettes, null);
+  assert.equal(brief.daily[0].spendInr, null);
+  assert.equal(brief.daily[2].spendInr, 661);
+  assert.equal(brief.daily[2].oneOffInr, 650);
+  assert.equal(brief.daily[2].cd, 1);
+});

@@ -13,14 +13,25 @@ List<String> daysEnding(String last, {int n = 7}) => [
   for (var i = n - 1; i >= 0; i--) addDays(last, -i),
 ];
 
-/// One bus leg: board → arrive, minutes after midnight.
+/// One commute leg: board → arrive, minutes after midnight.
+/// [mode] is null for a bus leg, else the `commute` event's label (e.g. Rapido car).
 class Leg extends Equatable {
-  const Leg(this.board, this.arrive);
+  const Leg(this.board, this.arrive, {this.mode});
   final int board;
   final int arrive;
+  final String? mode;
   int get minutes => (arrive - board) % 1440;
+
+  /// "Bus", "Rapido car", ...
+  String get name {
+    final m = mode?.trim();
+    if (m == null || m.isEmpty) return 'Bus';
+    final t = m.replaceAll('_', ' ');
+    return '${t[0].toUpperCase()}${t.substring(1)}';
+  }
+
   @override
-  List<Object?> get props => [board, arrive];
+  List<Object?> get props => [board, arrive, mode];
 }
 
 /// `bus_board`/`bus_arrive` paired in time order. An arrive with no board
@@ -40,6 +51,14 @@ List<Leg> legsOn(Iterable<Event> dayEvents) {
       board = null;
     }
   }
+  // Rides (`commute` events) with a pickup and a drop time are legs too.
+  for (final e in dayEvents) {
+    final end = minutesOf(e.endTime);
+    if (e.type == EventType.commute && e.minute != null && end != null) {
+      legs.add(Leg(e.minute!, end, mode: e.label ?? 'commute'));
+    }
+  }
+  legs.sort((a, b) => a.board.compareTo(b.board));
   return legs;
 }
 

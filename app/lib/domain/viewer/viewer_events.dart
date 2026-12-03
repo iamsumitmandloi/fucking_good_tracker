@@ -64,7 +64,8 @@ extension EventViewer on Event {
       type == EventType.meal ||
       type == EventType.snack ||
       type == EventType.tea ||
-      type == EventType.coffee;
+      type == EventType.coffee ||
+      type == EventType.drink;
 
   bool get isBus => type == EventType.busBoard || type == EventType.busArrive;
 

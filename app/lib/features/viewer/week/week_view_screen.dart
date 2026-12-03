@@ -98,7 +98,7 @@ class WeekViewScreen extends StatelessWidget {
                   ),
                   LegendItem(
                     Swatch(context.series.bus, width: 10, height: 6),
-                    'Bus',
+                    'Commute',
                   ),
                   LegendItem(
                     Swatch(

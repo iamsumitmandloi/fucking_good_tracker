@@ -23,7 +23,22 @@ enum EventType {
 
   /// Present in the live sheet (e.g. movie outing); read-only, never posted by the app.
   activity('activity'),
-  voidEvent('void');
+  voidEvent('void'),
+
+  /// Non-tea/coffee drinks (Yakult, Lahori Jeera, juice).
+  drink('drink'),
+
+  /// A trip (label = mode: bus, rapido_bike, rapido_car, auto, uber). Fare is a separate spend row.
+  commute('commute'),
+
+  /// Private daily check-in marker. Never shown with detail.
+  cd('cd'),
+
+  /// Phone screen time; qty = minutes, label = app.
+  screenTime('screen_time'),
+
+  /// Job-hunt step; label = applied/called/interview/followup/offer, note = company.
+  jobAction('job_action');
 
   const EventType(this.wire);
 

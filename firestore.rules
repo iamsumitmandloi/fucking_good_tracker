@@ -34,6 +34,7 @@ service cloud.firestore {
     //   - approx: bool (required)
     //   - source: string (required, 1..64 chars)
     //   - note: string | null (optional, <= 1000 chars)
+    //   - trigger: string | null (optional, <= 32 chars; cigarette only)
     //   - requestId: string | null (optional, <= 128 chars)
     //   - createdAt: timestamp | string | null (optional, string <= 64 chars)
     //
@@ -130,7 +131,7 @@ service cloud.firestore {
         'sleep', 'wake', 'weight', 'cigarette', 'tea', 'coffee', 'water_ml',
         'meal', 'snack', 'supplement', 'bus_board', 'bus_arrive', 'exercise',
         'steps', 'work', 'study', 'spend', 'energy', 'mood', 'activity',
-        'note', 'void'
+        'note', 'void', 'drink', 'commute', 'cd', 'screen_time', 'job_action'
       ];
     }
 
@@ -138,7 +139,7 @@ service cloud.firestore {
       return isValidDocId(eventId) &&
         hasOnlyAllowedFields([
           'id', 'date', 'time', 'endTime', 'type', 'qty', 'unit', 'label',
-          'amountInr', 'category', 'approx', 'source', 'note', 'requestId', 'createdAt'
+          'amountInr', 'category', 'approx', 'source', 'note', 'trigger', 'requestId', 'createdAt'
         ]) &&
         hasRequiredFields(['id', 'date', 'type', 'approx', 'source']) &&
         data.id is string && data.id == eventId &&
@@ -154,6 +155,7 @@ service cloud.firestore {
         data.approx is bool &&
         data.source is string && data.source.size() >= 1 && data.source.size() <= 64 &&
         (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 1000)) &&
+        (!('trigger' in data) || data.trigger == null || (data.trigger is string && data.trigger.size() <= 32)) &&
         (!('requestId' in data) || data.requestId == null || (data.requestId is string && data.requestId.size() <= 128)) &&
         (!('createdAt' in data) || data.createdAt == null || isTimestampOrString(data.createdAt));
     }
