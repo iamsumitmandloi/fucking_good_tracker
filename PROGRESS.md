@@ -1,15 +1,18 @@
 # PROGRESS
 
 **Current branch:** `feat/firebase-web-mcp` (branched from `main`; `with_voice_loggin` preserves the voice + in-app logging implementation).
-**Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-02`).
+**Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-07`).
 
-## 2026-12-07: owner decisions + metric fixes (uncommitted)
+## 2026-12-07: owner decisions, metric fixes, doc rewrite & live deploys ✅
 - Owner answered the 12 open questions: `DECISIONS.md` #62–72.
 - Fixed: worker sleep → wake date (`stats.ts`), app steps → `MAX` (`metrics.dart`). See #73.
-- Gates: `mcp-server` `npm test` 5/5, `tsc --noEmit` clean; `app` format clean, `flutter analyze` zero issues, `flutter test` all pass (14 fixture tests skipped).
-- **Not live:** the worker needs `wrangler deploy` by the owner for the sleep fix to reach `get_brief`.
+- Docs updated (#69): rewrote `CLAUDE.md`, `AGENTS.md` (identical), and `README.md` for Firebase + MCP; archived `PLAN.md`, `PLAN_v2.md`, and `VOICE_LOGGING_PLAN.md` in `docs/archive/`.
 - Review rules copied into `docs/REVIEW_SYSTEM.md` (bi-weekly counts from 22 Nov; next due Sun 20 Dec).
-- Next: naps as their own type (#63); reviews collection (#65); doc rewrite (#69); cig cost from spend rows (#70).
+- **Deployed both live targets:**
+  - Cloudflare Worker `starting-again-mcp` (`https://starting-again-mcp.starting-again.workers.dev`, version `1cefe06b-c6c7-4277-8de5-790de8c6084b`).
+  - Firebase Hosting (`https://starting-again-tracker.web.app`, rebuilt Flutter Web release) + Firestore rules/indexes.
+- Gates: `mcp-server` `tsc --noEmit` clean and `npm test` 5/5; `app` `dart format` clean, `flutter analyze` zero issues, `flutter test` 25 passed (14 optional fixture tests skipped).
+- Next: reviews and check-ins storage (#65); naps as their own type (#63); cig cost from real spend rows (#70).
 
 ## Firebase + Web + MCP Migration (`feat/firebase-web-mcp`) ✅
 - **Stripped voice & in-app logging:** Removed `data/voice/`, `domain/voice/`, `features/today/`, `features/quicklog/`, `features/study/`, `features/busmode/`, `features/week/`, `features/money/`, `features/shared/`, `domain/quicklog/`, `domain/legacy/`, `data/remote/`, `data/sync/`, `data/local/`, `sherpa_onnx`, `record`, `drift`, and `FeatureFlags.logging`. Kept the 5-tab pure viewer (`Day`, `Week`, `Trends`, `Money`, `Insights`) + `Settings`.
