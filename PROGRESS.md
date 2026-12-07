@@ -3,6 +3,15 @@
 **Current branch:** `feat/firebase-web-mcp` (branched from `main`; `with_voice_loggin` preserves the voice + in-app logging implementation).
 **Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-07`).
 
+## 2026-12-07: spend system phases 1–2 (uncommitted, not deployed)
+- Spec `docs/SPEND_SYSTEM.md`; owner decisions `DECISIONS.md` #74–81.
+- Worker: new `spend.ts` (category list, default buckets, channels, places, transfer categories). `log_events` rejects unknown categories/channels/buckets/places, adds `transfer` type, checks `order_total_inr` sums and rejects repeat `pay_ref`. `fix_event` takes `replacements[]` (for basket splits). `stats.ts` uses `bucket`, with a fallback for old rows.
+- App: `Event` gains `channel`, `merchant`, `bucket`, `orderRef`, `payRef`, `place`; `EventType.transfer`; daily burn = `flex` bucket (old rows: not bills/one_off).
+- `firestore.rules`: `transfer` type + new fields (validated with the Firebase rules checker).
+- `SKILL.md` + `agent_skill.dart` teach the new fields.
+- Migration (#77): `scripts/migrate-spend.ts` + `src/spend_migration.ts` + tests. Dry run on the 7 Dec live data: all 254 rows planned (278 new rows), totals match; review file `backfill/spend_migration_review.md` (git-ignored). 15 Nov ₹1,537.14 electricity bill = `dewas_home` (owner).
+- Not done: live migration run (after owner OK and worker deploy); Sheet columns (#80); Money tab views (phase 3); deploys (worker, rules, hosting).
+
 ## 2026-12-07: owner decisions, metric fixes, doc rewrite & live deploys ✅
 - Owner answered the 12 open questions: `DECISIONS.md` #62–72.
 - Fixed: worker sleep → wake date (`stats.ts`), app steps → `MAX` (`metrics.dart`). See #73.

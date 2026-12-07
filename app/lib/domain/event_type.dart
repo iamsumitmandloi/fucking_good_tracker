@@ -38,7 +38,12 @@ enum EventType {
   screenTime('screen_time'),
 
   /// Job-hunt step; label = applied/called/interview/followup/offer, note = company.
-  jobAction('job_action');
+  jobAction('job_action'),
+
+  /// Money that is not spend (docs/SPEND_SYSTEM.md §4.3): category = to_person,
+  /// own_account, cash_withdrawal, repayment, investment, emi, credit_card_payment,
+  /// credit_card_cash_withdrawal. Never counted as spend.
+  transfer('transfer');
 
   const EventType(this.wire);
 

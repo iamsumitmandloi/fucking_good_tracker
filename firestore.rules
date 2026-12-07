@@ -35,6 +35,12 @@ service cloud.firestore {
     //   - source: string (required, 1..64 chars)
     //   - note: string | null (optional, <= 1000 chars)
     //   - trigger: string | null (optional, <= 32 chars; cigarette only)
+    //   - channel: quick_commerce | food_delivery | ride_app | online | bill_pay | null (spend)
+    //   - merchant: string | null (optional, <= 64 chars; spend / transfer)
+    //   - bucket: fixed | non_monthly | flex | null (spend)
+    //   - orderRef, payRef: string | null (optional, <= 64 chars)
+    //   - place: thane_room | dewas_home | null (housing / bills spend)
+    //   (spend categories and per-type rules are enforced in mcp-server; docs/SPEND_SYSTEM.md)
     //   - requestId: string | null (optional, <= 128 chars)
     //   - createdAt: timestamp | string | null (optional, string <= 64 chars)
     //
@@ -131,7 +137,8 @@ service cloud.firestore {
         'sleep', 'wake', 'weight', 'cigarette', 'tea', 'coffee', 'water_ml',
         'meal', 'snack', 'supplement', 'bus_board', 'bus_arrive', 'exercise',
         'steps', 'work', 'study', 'spend', 'energy', 'mood', 'activity',
-        'note', 'void', 'drink', 'commute', 'cd', 'screen_time', 'job_action'
+        'note', 'void', 'drink', 'commute', 'cd', 'screen_time', 'job_action',
+        'transfer'
       ];
     }
 
@@ -139,7 +146,8 @@ service cloud.firestore {
       return isValidDocId(eventId) &&
         hasOnlyAllowedFields([
           'id', 'date', 'time', 'endTime', 'type', 'qty', 'unit', 'label',
-          'amountInr', 'category', 'approx', 'source', 'note', 'trigger', 'requestId', 'createdAt'
+          'amountInr', 'category', 'approx', 'source', 'note', 'trigger', 'requestId', 'createdAt',
+          'channel', 'merchant', 'bucket', 'orderRef', 'payRef', 'place'
         ]) &&
         hasRequiredFields(['id', 'date', 'type', 'approx', 'source']) &&
         data.id is string && data.id == eventId &&
@@ -156,6 +164,12 @@ service cloud.firestore {
         data.source is string && data.source.size() >= 1 && data.source.size() <= 64 &&
         (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 1000)) &&
         (!('trigger' in data) || data.trigger == null || (data.trigger is string && data.trigger.size() <= 32)) &&
+        (!('channel' in data) || data.channel == null || data.channel in ['quick_commerce', 'food_delivery', 'ride_app', 'online', 'bill_pay']) &&
+        (!('merchant' in data) || data.merchant == null || (data.merchant is string && data.merchant.size() <= 64)) &&
+        (!('bucket' in data) || data.bucket == null || data.bucket in ['fixed', 'non_monthly', 'flex']) &&
+        (!('orderRef' in data) || data.orderRef == null || (data.orderRef is string && data.orderRef.size() <= 64)) &&
+        (!('payRef' in data) || data.payRef == null || (data.payRef is string && data.payRef.size() <= 64)) &&
+        (!('place' in data) || data.place == null || data.place in ['thane_room', 'dewas_home']) &&
         (!('requestId' in data) || data.requestId == null || (data.requestId is string && data.requestId.size() <= 128)) &&
         (!('createdAt' in data) || data.createdAt == null || isTimestampOrString(data.createdAt));
     }

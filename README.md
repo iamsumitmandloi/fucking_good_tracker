@@ -18,7 +18,7 @@ An AI-first personal life tracker on **Cloud Firestore** (`feat/firebase-web-mcp
 
 ## Run locally
 
-Requires the FVM-managed Flutter SDK (`Flutter 3.47.9` / `Dart 3.13.7` at `~/fvm/default/bin`) and Node.js (`>= 22`).
+Requires the FVM-managed Flutter SDK (`Flutter 3.47.9` / `Dart 3.13.7` at `~/fvm/default/bin`) and Node.js (`>= 22.18`, so `node --test` can run the TypeScript tests directly).
 
 ```sh
 # 1. Flutter app (Web / Android / iOS)

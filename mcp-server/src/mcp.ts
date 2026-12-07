@@ -2,7 +2,21 @@ import type {
   FirestoreCommitmentDoc,
   FirestoreEventDoc,
 } from './firestore.ts';
-import { buildBrief, formatEventSummary, istToday } from './stats.ts';
+import {
+  BUCKETS,
+  CHANNELS,
+  PLACES,
+  TRANSFER_CATEGORIES,
+  defaultBucket,
+  spendCategoryList,
+  topCategory,
+} from './spend.ts';
+import {
+  buildBrief,
+  effectiveEvents,
+  formatEventSummary,
+  istToday,
+} from './stats.ts';
 
 export const ALLOWED_TYPES = new Set([
   'sleep',
@@ -33,7 +47,12 @@ export const ALLOWED_TYPES = new Set([
   'cd',
   'screen_time',
   'job_action',
+  // Added 2026-12-07 (spend system #76): money that is not spend
+  'transfer',
 ]);
+
+/** Types that carry `amount_inr`. */
+const MONEY_TYPES = new Set(['spend', 'transfer']);
 
 /** Allowed values for the optional cigarette `trigger` field. */
 export const CIG_TRIGGERS = new Set([
@@ -74,6 +93,16 @@ interface RawEventInput {
   source?: string;
   note?: string | null;
   trigger?: string | null;
+  channel?: string | null;
+  merchant?: string | null;
+  bucket?: string | null;
+  order_ref?: string | null;
+  orderRef?: string | null;
+  pay_ref?: string | null;
+  payRef?: string | null;
+  place?: string | null;
+  /** Input only: the full charge the rows sharing `order_ref` must add up to. */
+  order_total_inr?: number | null;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -103,11 +132,13 @@ export function normalizeEventInput(
     return { error: `events[${index}]: end_time must be HH:mm` };
   }
   const amount = raw.amount_inr ?? raw.amountInr ?? null;
-  if (amount !== null && type !== 'spend') {
+  if (amount !== null && !MONEY_TYPES.has(type)) {
     return {
-      error: `events[${index}]: amount_inr is only allowed on spend events (separate consumption and payment into two rows)`,
+      error: `events[${index}]: amount_inr is only allowed on spend and transfer events (separate consumption and payment into two rows)`,
     };
   }
+  const money = normalizeMoneyFields(raw, type, index);
+  if (money.error) return { error: money.error };
   const triggerRaw = raw.trigger ? String(raw.trigger).trim().toLowerCase() : null;
   if (triggerRaw && type !== 'cigarette') {
     return { error: `events[${index}]: trigger is only allowed on cigarette events` };
@@ -130,22 +161,170 @@ export function normalizeEventInput(
       unit: raw.unit ?? null,
       label: raw.label ?? null,
       amountInr: typeof amount === 'number' ? amount : null,
-      category: raw.category ?? null,
+      category: MONEY_TYPES.has(type) ? money.category : (raw.category ?? null),
       approx: Boolean(raw.approx),
       source: (raw.source ?? 'mcp').slice(0, 64) || 'mcp',
       note: raw.note ?? null,
       ...(triggerRaw ? { trigger: triggerRaw } : {}),
+      ...money.fields,
       requestId,
       createdAt: nowIso,
     },
   };
 }
 
+function cleanStr(v: unknown, max = 64): string | null {
+  if (v === null || v === undefined) return null;
+  const s = String(v).trim();
+  return s ? s.slice(0, max) : null;
+}
+
+function cleanKey(v: unknown): string | null {
+  const s = cleanStr(v);
+  return s ? s.toLowerCase() : null;
+}
+
+/**
+ * Spend-system fields (docs/SPEND_SYSTEM.md §4). Spend rows need a category from the fixed
+ * list; transfer rows need a transfer category. Other types may not carry these fields.
+ */
+function normalizeMoneyFields(
+  raw: RawEventInput,
+  type: string,
+  index: number,
+): { error?: string; category: string | null; fields: Partial<FirestoreEventDoc> } {
+  const at = `events[${index}]`;
+  const fail = (error: string) => ({ error, category: null, fields: {} });
+  const category = cleanKey(raw.category);
+  const channel = cleanKey(raw.channel);
+  const merchant = cleanStr(raw.merchant);
+  const bucket = cleanKey(raw.bucket);
+  const orderRef = cleanStr(raw.order_ref ?? raw.orderRef);
+  const payRef = cleanStr(raw.pay_ref ?? raw.payRef);
+  const place = cleanKey(raw.place);
+  const orderTotal = raw.order_total_inr ?? null;
+
+  if (!MONEY_TYPES.has(type)) {
+    const extra = { channel, merchant, bucket, order_ref: orderRef, pay_ref: payRef, place };
+    const used = Object.entries(extra).filter(([, v]) => v !== null).map(([k]) => k);
+    if (orderTotal !== null) used.push('order_total_inr');
+    if (used.length) return fail(`${at}: ${used.join(', ')} only allowed on spend or transfer events`);
+    return { category: null, fields: {} };
+  }
+
+  if (type === 'transfer') {
+    if (!category || !TRANSFER_CATEGORIES.has(category)) {
+      return fail(
+        `${at}: transfer category must be one of ${Array.from(TRANSFER_CATEGORIES).join(', ')}`,
+      );
+    }
+    const used = Object.entries({ channel, bucket, order_ref: orderRef, place })
+      .filter(([, v]) => v !== null)
+      .map(([k]) => k);
+    if (orderTotal !== null) used.push('order_total_inr');
+    if (used.length) return fail(`${at}: ${used.join(', ')} not allowed on transfer events`);
+    return {
+      category,
+      fields: { ...(merchant ? { merchant } : {}), ...(payRef ? { payRef } : {}) },
+    };
+  }
+
+  // spend
+  if (!category) {
+    return fail(`${at}: spend needs a category, e.g. food.tea_coffee, tobacco, transport.ride`);
+  }
+  const defBucket = defaultBucket(category);
+  if (!defBucket) {
+    return fail(
+      `${at}: unknown spend category "${category}". Allowed: ${spendCategoryList().join(', ')}`,
+    );
+  }
+  if (category === 'other' && !cleanStr(raw.note, 1000)) {
+    return fail(`${at}: category "other" needs a note saying what it was`);
+  }
+  if (channel && !CHANNELS.has(channel)) {
+    return fail(
+      `${at}: channel must be one of ${Array.from(CHANNELS).join(', ')} (leave blank for a shop)`,
+    );
+  }
+  if (bucket && !BUCKETS.has(bucket as never)) {
+    return fail(`${at}: bucket must be one of ${Array.from(BUCKETS).join(', ')}`);
+  }
+  if (place) {
+    const top = topCategory(category);
+    if (top !== 'housing' && top !== 'bills') {
+      return fail(`${at}: place is only allowed on housing and bills`);
+    }
+    if (!PLACES.has(place)) {
+      return fail(`${at}: place must be one of ${Array.from(PLACES).join(', ')}`);
+    }
+  }
+  if (orderTotal !== null) {
+    if (typeof orderTotal !== 'number' || orderTotal < 0) {
+      return fail(`${at}: order_total_inr must be a positive number`);
+    }
+    if (!orderRef) return fail(`${at}: order_total_inr needs an order_ref`);
+  }
+  return {
+    category,
+    fields: {
+      bucket: bucket ?? defBucket,
+      ...(channel ? { channel } : {}),
+      ...(merchant ? { merchant } : {}),
+      ...(orderRef ? { orderRef } : {}),
+      ...(payRef ? { payRef } : {}),
+      ...(place ? { place } : {}),
+    },
+  };
+}
+
+/**
+ * Checks across the rows of one call (docs/SPEND_SYSTEM.md §4.4):
+ * rows sharing an order_ref add up to order_total_inr, and no pay_ref is logged twice.
+ */
+async function checkMoneyBatch(
+  rows: FirestoreEventDoc[],
+  raws: RawEventInput[],
+  uid: string,
+  backend: TrackerBackend,
+  ignoreIds: Set<string>,
+): Promise<string | null> {
+  const orders = new Map<string, { sum: number; totals: Set<number> }>();
+  rows.forEach((e, i) => {
+    if (!e.orderRef) return;
+    const o = orders.get(e.orderRef) ?? { sum: 0, totals: new Set<number>() };
+    o.sum += e.amountInr ?? 0;
+    const t = raws[i]?.order_total_inr;
+    if (typeof t === 'number') o.totals.add(t);
+    orders.set(e.orderRef, o);
+  });
+  for (const [ref, o] of orders) {
+    if (o.totals.size > 1) {
+      return `order_ref ${ref}: rows give different order_total_inr values`;
+    }
+    const [total] = [...o.totals];
+    if (total !== undefined && Math.abs(o.sum - total) > 0.01) {
+      return `order_ref ${ref}: rows add up to ₹${Math.round(o.sum * 100) / 100}, but order_total_inr is ₹${total}. Add the missing rows (fees, tips) or fix the amounts.`;
+    }
+  }
+
+  const payRefs = new Set(rows.map((e) => e.payRef).filter((v): v is string => !!v));
+  if (payRefs.size === 0) return null;
+  const ids = new Set(rows.map((e) => e.id));
+  const stored = effectiveEvents(await backend.listEvents(uid));
+  for (const e of stored) {
+    if (e.payRef && payRefs.has(e.payRef) && !ids.has(e.id) && !ignoreIds.has(e.id)) {
+      return `pay_ref ${e.payRef} is already logged (event ${e.id}, ${e.date}). Duplicate alert? If it is a correction, use fix_event.`;
+    }
+  }
+  return null;
+}
+
 const TOOLS = [
   {
     name: 'log_events',
     description:
-      'Log one or more structured events from the user conversation. Separate activity and spend rows (amount_inr only on spend). Plans are never events. Missing fields stay null; mark guesses approx=true. Types: drink (non-tea/coffee drinks), commute (label=mode, e.g. rapido_car/bus/auto; pair with a spend row category=transport), cd (private; qty=1, no label), screen_time (qty=minutes, label=app), job_action (label=applied/called/interview/followup/offer, note=company). One-off or bill spends use category one_off or bills so they stay out of daily burn.',
+      'Log one or more structured events from the user conversation. Separate activity and spend rows (amount_inr only on spend/transfer). Plans are never events. Missing fields stay null; mark guesses approx=true. Types: drink (non-tea/coffee drinks), commute (label=mode, e.g. rapido_car/bus/auto; pair with a spend row category=transport.ride or transport.public), cd (private; qty=1, no label), screen_time (qty=minutes, label=app), job_action (label=applied/called/interview/followup/offer, note=company), transfer (money that is not spend: to_person, own_account, cash_withdrawal, repayment, investment, emi, credit_card_payment, credit_card_cash_withdrawal). Spend: category from the fixed list; a charge covering several categories becomes one row per category with one order_ref (fees and tips get their own fees_tips row); only daily-burn rows have bucket flex.',
     inputSchema: {
       type: 'object',
       required: ['request_id', 'events'],
@@ -172,9 +351,43 @@ const TOOLS = [
               label: { type: ['string', 'null'] },
               amount_inr: {
                 type: ['number', 'null'],
-                description: 'Only on type="spend"',
+                description: 'Only on type="spend" or "transfer". What actually left the account.',
               },
-              category: { type: ['string', 'null'] },
+              category: {
+                type: ['string', 'null'],
+                description: `spend: one of ${spendCategoryList().join(', ')} (other needs a note). transfer: one of ${Array.from(TRANSFER_CATEGORIES).join(', ')}.`,
+              },
+              channel: {
+                type: ['string', 'null'],
+                enum: [...Array.from(CHANNELS), null],
+                description: 'spend only: how it was ordered. Leave null when bought at a shop.',
+              },
+              merchant: {
+                type: ['string', 'null'],
+                description: 'spend/transfer: who was paid, spelled the same way each time (e.g. Zepto, Rapido, Nagori Tea).',
+              },
+              bucket: {
+                type: ['string', 'null'],
+                enum: [...Array.from(BUCKETS), null],
+                description: 'spend only: defaults from the category. Override only when the default is wrong.',
+              },
+              order_ref: {
+                type: ['string', 'null'],
+                description: 'spend only: shared by all rows split from one charge (items, fees, tips).',
+              },
+              order_total_inr: {
+                type: ['number', 'null'],
+                description: 'spend only, not stored: the full charge. Rows with this order_ref in this call must add up to it.',
+              },
+              pay_ref: {
+                type: ['string', 'null'],
+                description: 'spend/transfer: UPI ref or UTR. A pay_ref already logged is rejected (duplicate alert). Split rows share it and go in one call.',
+              },
+              place: {
+                type: ['string', 'null'],
+                enum: [...Array.from(PLACES), null],
+                description: 'Only on housing.* and bills.* spend.',
+              },
               approx: { type: 'boolean' },
               source: { type: 'string' },
               note: { type: ['string', 'null'] },
@@ -203,6 +416,13 @@ const TOOLS = [
         replacement: {
           type: 'object',
           description: 'Optional replacement event object (same schema as log_events item)',
+        },
+        replacements: {
+          type: 'array',
+          maxItems: 50,
+          items: { type: 'object' },
+          description:
+            'Optional: several replacement events (e.g. one basket split into item, fee and tip rows). Use instead of replacement.',
         },
       },
     },
@@ -268,7 +488,7 @@ export async function handleMcpRpc(
         capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: { name: 'starting-again-mcp', version: '1.0.0' },
         instructions:
-          'Starting Again rules: (1) Separate consumption and payment into two rows; amount_inr ONLY on type="spend". (2) Buying a pack != consuming. (3) Never log future plans. (4) Missing is never 0; use approx=true for estimates. (5) Use fix_event to void+replace. (6) Use get_brief for low-token summaries.',
+          'Starting Again rules: (1) Separate consumption and payment into two rows; amount_inr ONLY on type="spend" or "transfer"; spend category from the fixed list (see log_events). (2) Buying a pack != consuming. (3) Never log future plans. (4) Missing is never 0; use approx=true for estimates. (5) Use fix_event to void+replace. (6) Use get_brief for low-token summaries.',
       },
     };
   }
@@ -334,6 +554,14 @@ export async function handleMcpRpc(
           if (error || !event) return toolError(id, error ?? 'Invalid event');
           normalized.push(event);
         }
+        const batchError = await checkMoneyBatch(
+          normalized,
+          rawList as RawEventInput[],
+          uid,
+          backend,
+          new Set(),
+        );
+        if (batchError) return toolError(id, batchError);
         const res = await backend.createEventsIdempotent(uid, normalized);
         const receipt = normalized.map((e) => ({
           id: e.id,
@@ -371,16 +599,29 @@ export async function handleMcpRpc(
           createdAt: nowIso,
         };
         const toWrite: FirestoreEventDoc[] = [voidDoc];
-        if (args.replacement && typeof args.replacement === 'object') {
-          const { event, error } = normalizeEventInput(
-            args.replacement as RawEventInput,
-            requestId,
-            0,
-            nowIso,
-          );
-          if (error || !event) return toolError(id, error ?? 'Invalid replacement');
-          toWrite.push(event);
+        const rawReplacements: RawEventInput[] = Array.isArray(args.replacements)
+          ? (args.replacements as RawEventInput[])
+          : args.replacement && typeof args.replacement === 'object'
+            ? [args.replacement as RawEventInput]
+            : [];
+        if (rawReplacements.length > 50) {
+          return toolError(id, 'At most 50 replacements per fix_event.');
         }
+        const replacements: FirestoreEventDoc[] = [];
+        for (let i = 0; i < rawReplacements.length; i++) {
+          const { event, error } = normalizeEventInput(rawReplacements[i], requestId, i, nowIso);
+          if (error || !event) return toolError(id, error ?? 'Invalid replacement');
+          replacements.push(event);
+        }
+        const batchError = await checkMoneyBatch(
+          replacements,
+          rawReplacements,
+          uid,
+          backend,
+          new Set([targetId]),
+        );
+        if (batchError) return toolError(id, batchError);
+        toWrite.push(...replacements);
         const res = await backend.createEventsIdempotent(uid, toWrite);
         return toolOk(id, { voided: targetId, added: res.added, skipped: res.skipped });
       }

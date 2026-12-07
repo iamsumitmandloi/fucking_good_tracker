@@ -19,6 +19,13 @@ export interface FirestoreEventDoc {
   source: string;
   note?: string | null;
   trigger?: string | null;
+  // Spend system (docs/SPEND_SYSTEM.md): on spend rows; merchant + payRef also on transfer rows.
+  channel?: string | null;
+  merchant?: string | null;
+  bucket?: string | null;
+  orderRef?: string | null;
+  payRef?: string | null;
+  place?: string | null;
   requestId?: string | null;
   createdAt?: string | null;
 }

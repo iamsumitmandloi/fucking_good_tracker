@@ -27,3 +27,6 @@ app/build/
 
 # --- Backfill exports: live personal data from the sheet (never commit) ---
 backfill/*.json
+
+# Spend migration review (live personal data)
+backfill/*.md

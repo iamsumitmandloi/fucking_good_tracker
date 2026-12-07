@@ -354,6 +354,71 @@ void main() {
       expect(m.payLaterMerchants, ['Zomato']);
     });
 
+    test(
+      'spend system rows: bucket decides the burn, transfers never count',
+      () {
+        const fixedRent = Event(
+          id: 'rent',
+          date: '2026-11-17',
+          type: EventType.spend,
+          amountInr: 9000,
+          category: 'housing.rent',
+          bucket: 'fixed',
+          place: 'thane_room',
+        );
+        const pack = Event(
+          id: 'z1',
+          date: '2026-11-17',
+          type: EventType.spend,
+          amountInr: 240,
+          category: 'tobacco',
+          bucket: 'flex',
+          channel: 'quick_commerce',
+          merchant: 'Zepto',
+          orderRef: 'Z-1',
+        );
+        const haircut = Event(
+          id: 'hc',
+          date: '2026-11-17',
+          type: EventType.spend,
+          amountInr: 150,
+          category: 'personal_care',
+          bucket: 'non_monthly',
+        );
+        const sentHome = Event(
+          id: 't1',
+          date: '2026-11-17',
+          type: EventType.transfer,
+          amountInr: 2000,
+          category: 'to_person',
+        );
+        final m = weekMetrics([fixedRent, pack, haircut, sentHome], week);
+        expect(m.dayToDay.last, 240);
+        expect(m.oneOffTotal, 9150);
+      },
+    );
+
+    test('spend system fields survive Firestore and JSON round-trips', () {
+      const e = Event(
+        id: 'z1',
+        date: '2026-11-17',
+        type: EventType.spend,
+        amountInr: 240,
+        category: 'tobacco',
+        bucket: 'flex',
+        channel: 'quick_commerce',
+        merchant: 'Zepto',
+        orderRef: 'Z-1',
+        payRef: 'UPI1',
+      );
+      expect(Event.fromFirestore(e.toFirestore()), e);
+      expect(Event.fromJson(e.toJson()), e);
+      expect(e.toJson()['order_ref'], 'Z-1');
+      expect(e.toFirestore()['payRef'], 'UPI1');
+      expect(EventType.fromWire('transfer'), EventType.transfer);
+      expect(SpendCat.name('food.tea_coffee'), 'Food · tea coffee');
+    });
+
     test('notes never count; an empty day says so', () {
       final es = [ev('n', '2026-11-17', EventType.note, label: 'hello')];
       final m = weekMetrics(es, week);

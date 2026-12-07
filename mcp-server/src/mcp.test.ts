@@ -89,7 +89,7 @@ test('log_events enforces spend separation and idempotency', async () => {
         request_id: 'req-2',
         events: [
           { date: '2026-11-17', time: '09:00', type: 'tea', qty: 2, label: '2 teas' },
-          { date: '2026-11-17', time: '09:00', type: 'spend', amount_inr: 30, category: 'tea', label: '2 teas' },
+          { date: '2026-11-17', time: '09:00', type: 'spend', amount_inr: 30, category: 'food.tea_coffee', label: '2 teas' },
         ],
       },
     },
@@ -152,7 +152,7 @@ test('fix_event voids target and get_brief ignores voided + dev- rows', async ()
             time: '09:15',
             type: 'spend',
             amount_inr: 25,
-            category: 'transport',
+            category: 'transport.public',
             label: 'Bus fare',
           },
         },
@@ -372,9 +372,9 @@ test('new types, cig trigger and daily brief rows', async () => {
       { id: 'c1', date: '2026-11-16', time: '10:00', type: 'cigarette', qty: 2, trigger: 'Tea' },
       { id: 'c2', date: '2026-11-17', time: '18:00', type: 'cigarette', qty: 6, trigger: 'stress' },
       { id: 'r1', date: '2026-11-17', time: '09:54', type: 'commute', label: 'rapido_car' },
-      { id: 's1', date: '2026-11-17', time: '09:54', type: 'spend', amount_inr: 661, category: 'transport' },
-      { id: 's2', date: '2026-11-17', type: 'spend', amount_inr: 650, category: 'one_off', label: 'salon' },
-      { id: 's3', date: '2026-11-16', type: 'spend', amount_inr: 215.69, category: 'food_delivery' },
+      { id: 's1', date: '2026-11-17', time: '09:54', type: 'spend', amount_inr: 661, category: 'transport.ride', channel: 'ride_app', merchant: 'Rapido' },
+      { id: 's2', date: '2026-11-17', type: 'spend', amount_inr: 650, category: 'personal_care', label: 'salon' },
+      { id: 's3', date: '2026-11-16', type: 'spend', amount_inr: 215.69, category: 'food.delivery_meal', channel: 'food_delivery' },
       { id: 'd1', date: '2026-11-17', type: 'drink', label: 'Yakult' },
       { id: 'x1', date: '2026-11-17', time: '23:30', type: 'cd', qty: 1 },
       { id: 'st1', date: '2026-11-17', type: 'screen_time', qty: 130, label: 'instagram' },
@@ -443,4 +443,111 @@ test('sleep counts on the wake day, like the app (nights.dart)', () => {
   );
   assert.equal(brief.totals.sleepNights, 3);
   assert.equal(brief.totals.sleepAvgH, 8.2);
+});
+
+test('spend system: categories, buckets, transfers, order totals, pay_ref (docs/SPEND_SYSTEM.md)', async () => {
+  const db = new MemoryBackend();
+  const call = (n: number, name: string, args: Record<string, unknown>) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id: n, method: 'tools/call', params: { name, arguments: args } },
+      'u3',
+      db,
+      NOW,
+    );
+  const isErr = (r: Record<string, unknown> | null) =>
+    (r?.result as { isError?: boolean }).isError === true;
+  const errText = (r: Record<string, unknown> | null) =>
+    (r?.result as { content: Array<{ text: string }> }).content[0].text;
+  const spend = (extra: Record<string, unknown>) => ({
+    date: '2026-12-06',
+    type: 'spend',
+    amount_inr: 10,
+    ...extra,
+  });
+
+  // Category is required and must be on the list
+  assert.ok(isErr(await call(1, 'log_events', { request_id: 'a1', events: [spend({})] })));
+  const unknown = await call(2, 'log_events', {
+    request_id: 'a2',
+    events: [spend({ category: 'cigarettes' })],
+  });
+  assert.ok(isErr(unknown));
+  assert.match(errText(unknown), /unknown spend category "cigarettes"/);
+  assert.ok(isErr(await call(3, 'log_events', { request_id: 'a3', events: [spend({ category: 'food.pizza' })] })));
+  // other needs a note
+  assert.ok(isErr(await call(4, 'log_events', { request_id: 'a4', events: [spend({ category: 'other' })] })));
+  // channel, bucket and place are checked
+  assert.ok(isErr(await call(5, 'log_events', { request_id: 'a5', events: [spend({ category: 'tobacco', channel: 'zepto' })] })));
+  assert.ok(isErr(await call(6, 'log_events', { request_id: 'a6', events: [spend({ category: 'tobacco', bucket: 'monthly' })] })));
+  assert.ok(isErr(await call(7, 'log_events', { request_id: 'a7', events: [spend({ category: 'tobacco', place: 'thane_room' })] })));
+  // Spend fields are not allowed on other types
+  assert.ok(isErr(await call(8, 'log_events', { request_id: 'a8', events: [{ date: '2026-12-06', type: 'tea', channel: 'online' }] })));
+  // Transfer needs a transfer category; spend-only fields are refused
+  assert.ok(isErr(await call(9, 'log_events', { request_id: 'a9', events: [{ date: '2026-12-06', type: 'transfer', amount_inr: 500, category: 'food' }] })));
+  assert.ok(isErr(await call(10, 'log_events', { request_id: 'a10', events: [{ date: '2026-12-06', type: 'transfer', amount_inr: 500, category: 'to_person', channel: 'online' }] })));
+
+  // Zepto basket on 6 Dec: 4 rows must add up to the ₹366 charge
+  const basket = (total: number) => [
+    spend({ id: 'z1', amount_inr: 240, category: 'tobacco', channel: 'quick_commerce', merchant: 'Zepto', order_ref: 'Z-1206', pay_ref: 'UPI1', order_total_inr: total }),
+    spend({ id: 'z2', amount_inr: 90, category: 'food.snacks_drinks', channel: 'quick_commerce', merchant: 'Zepto', order_ref: 'Z-1206', pay_ref: 'UPI1' }),
+    spend({ id: 'z3', amount_inr: 23, category: 'health.medicines', channel: 'quick_commerce', merchant: 'Zepto', order_ref: 'Z-1206', pay_ref: 'UPI1' }),
+    spend({ id: 'z4', amount_inr: 13, category: 'fees_tips.delivery_handling', channel: 'quick_commerce', merchant: 'Zepto', order_ref: 'Z-1206', pay_ref: 'UPI1' }),
+  ];
+  const short = await call(11, 'log_events', { request_id: 'b1', events: basket(380) });
+  assert.ok(isErr(short));
+  assert.match(errText(short), /add up to ₹366/);
+  assert.ok(!isErr(await call(12, 'log_events', { request_id: 'b2', events: basket(366) })));
+  // Retrying the same call is still idempotent, not a pay_ref clash
+  assert.ok(!isErr(await call(13, 'log_events', { request_id: 'b2', events: basket(366) })));
+  // A second alert with the same UPI ref is rejected
+  const dup = await call(14, 'log_events', {
+    request_id: 'b3',
+    events: [spend({ amount_inr: 366, category: 'mixed', pay_ref: 'UPI1' })],
+  });
+  assert.ok(isErr(dup));
+  assert.match(errText(dup), /pay_ref UPI1 is already logged/);
+
+  // Rent with place, a transfer, a ride + tip
+  assert.ok(!isErr(await call(15, 'log_events', {
+    request_id: 'c1',
+    events: [
+      spend({ id: 'rent', amount_inr: 9000, category: 'housing.rent', place: 'thane_room' }),
+      { id: 't1', date: '2026-12-06', type: 'transfer', amount_inr: 2000, category: 'to_person', merchant: 'Sachin', pay_ref: 'UPI9' },
+      spend({ id: 'r1', amount_inr: 341, category: 'transport.ride', channel: 'ride_app', merchant: 'Rapido', order_ref: 'R-1', order_total_inr: 350 }),
+      spend({ id: 'r2', amount_inr: 9, category: 'fees_tips.tips', channel: 'ride_app', merchant: 'Rapido', order_ref: 'R-1' }),
+    ],
+  })));
+  const stored = new Map((await db.listEvents('u3')).map((e) => [e.id, e]));
+  assert.equal(stored.get('z1')?.bucket, 'flex');
+  assert.equal(stored.get('z1')?.orderRef, 'Z-1206');
+  assert.equal(stored.get('z1')?.payRef, 'UPI1');
+  assert.equal(stored.get('rent')?.bucket, 'fixed');
+  assert.equal(stored.get('rent')?.place, 'thane_room');
+  assert.equal(stored.get('t1')?.category, 'to_person');
+  assert.equal(stored.get('t1')?.bucket, undefined);
+
+  // Transfers and fixed rent never count as daily spend
+  const brief = buildBrief(await db.listEvents('u3'), [], 1, '2026-12-06');
+  assert.equal(brief.totals.dayToDaySpendInr, 366 + 350);
+  assert.equal(brief.totals.oneOffOrBillsInr, 9000);
+  assert.equal(brief.totals.commuteSpendInr, 341);
+  assert.equal(brief.totals.deliverySpendInr, 366);
+
+  // fix_event can split one old basket row into several rows
+  await db.createEventsIdempotent('u3', [
+    { id: 'old1', date: '2026-12-05', type: 'spend', amountInr: 330, category: 'quick_commerce', approx: false, source: 'sheet' },
+  ]);
+  const split = await call(16, 'fix_event', {
+    request_id: 'mig-old1',
+    target_id: 'old1',
+    reason: 'Spend system migration',
+    replacements: [
+      { date: '2026-12-05', type: 'spend', amount_inr: 240, category: 'tobacco', channel: 'quick_commerce', order_ref: 'old1', order_total_inr: 330 },
+      { date: '2026-12-05', type: 'spend', amount_inr: 90, category: 'food.snacks_drinks', channel: 'quick_commerce', order_ref: 'old1' },
+    ],
+  });
+  assert.ok(!isErr(split));
+  const day5 = buildBrief(await db.listEvents('u3'), [], 1, '2026-12-05');
+  assert.equal(day5.totals.dayToDaySpendInr, 330);
+  assert.equal((await db.listEvents('u3')).filter((e) => e.requestId === 'mig-old1').length, 3);
 });

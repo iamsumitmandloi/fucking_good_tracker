@@ -21,6 +21,12 @@ class Event extends Equatable {
     this.source = 'app',
     this.note,
     this.trigger,
+    this.channel,
+    this.merchant,
+    this.bucket,
+    this.orderRef,
+    this.payRef,
+    this.place,
     this.createdAt,
   });
 
@@ -44,6 +50,25 @@ class Event extends Equatable {
 
   /// Cigarette only: what set it off (tea, food, stress, bored, social, commute, habit, other).
   final String? trigger;
+
+  // Spend system (docs/SPEND_SYSTEM.md §4.1). Spend rows; merchant and payRef also on transfers.
+  /// How it was ordered (quick_commerce, food_delivery, ride_app, online, bill_pay). Null = shop.
+  final String? channel;
+
+  /// Who was paid, e.g. Zepto.
+  final String? merchant;
+
+  /// fixed | non_monthly | flex. Null on rows logged before the spend system.
+  final String? bucket;
+
+  /// Shared by rows split from one charge.
+  final String? orderRef;
+
+  /// UPI ref or UTR.
+  final String? payRef;
+
+  /// thane_room | dewas_home (housing and bills only).
+  final String? place;
 
   /// ISO UTC, set by the server.
   final String? createdAt;
@@ -74,6 +99,12 @@ class Event extends Equatable {
       source: cellStrOrNull(row['source']) ?? 'app',
       note: cellStrOrNull(row['note']),
       trigger: cellStrOrNull(row['trigger']),
+      channel: cellStrOrNull(row['channel']),
+      merchant: cellStrOrNull(row['merchant']),
+      bucket: cellStrOrNull(row['bucket']),
+      orderRef: cellStrOrNull(row['orderRef'] ?? row['order_ref']),
+      payRef: cellStrOrNull(row['payRef'] ?? row['pay_ref']),
+      place: cellStrOrNull(row['place']),
       createdAt: createdIso,
     );
   }
@@ -105,6 +136,12 @@ class Event extends Equatable {
     'source': source,
     'note': ?note,
     'trigger': ?trigger,
+    'channel': ?channel,
+    'merchant': ?merchant,
+    'bucket': ?bucket,
+    'order_ref': ?orderRef,
+    'pay_ref': ?payRef,
+    'place': ?place,
     'created_at': ?createdAt,
   };
 
@@ -124,6 +161,12 @@ class Event extends Equatable {
     'source': source,
     'note': ?note,
     'trigger': ?trigger,
+    'channel': ?channel,
+    'merchant': ?merchant,
+    'bucket': ?bucket,
+    'orderRef': ?orderRef,
+    'payRef': ?payRef,
+    'place': ?place,
     'requestId': ?requestId,
     'createdAt': ?createdAt,
   };
@@ -149,6 +192,12 @@ class Event extends Equatable {
     source: source,
     note: note ?? this.note,
     trigger: trigger,
+    channel: channel,
+    merchant: merchant,
+    bucket: bucket,
+    orderRef: orderRef,
+    payRef: payRef,
+    place: place,
     createdAt: createdAt,
   );
 
@@ -168,6 +217,12 @@ class Event extends Equatable {
     source,
     note,
     trigger,
+    channel,
+    merchant,
+    bucket,
+    orderRef,
+    payRef,
+    place,
     createdAt,
   ];
 }

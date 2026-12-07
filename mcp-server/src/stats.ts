@@ -1,4 +1,5 @@
 import type { FirestoreCommitmentDoc, FirestoreEventDoc } from './firestore.ts';
+import { isCommuteSpend, isDeliverySpend, isFlexSpend } from './spend.ts';
 
 export function isDevOrTestId(id: string): boolean {
   return id.startsWith('dev-') || id.startsWith('test-');
@@ -92,11 +93,9 @@ export interface DailyRow {
   cd: number | null;
 }
 
-export const ONE_OFF_CATEGORIES = new Set(['bills', 'one_off']);
-const DELIVERY_CATEGORIES = new Set(['delivery', 'food_delivery', 'quick_commerce']);
-
+/** Fixed and non-monthly spend: kept out of daily burn (old rows: bills / one_off). */
 export function isOneOffSpend(e: FirestoreEventDoc): boolean {
-  return e.category != null && ONE_OFF_CATEGORIES.has(e.category);
+  return !isFlexSpend(e);
 }
 
 function minutesOf(t: string | null | undefined): number | null {
@@ -215,8 +214,8 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
 }
 
 export function formatEventSummary(e: FirestoreEventDoc): string {
-  if (e.type === 'spend') {
-    const amt = e.amountInr != null ? `₹${e.amountInr}` : 'spend';
+  if (e.type === 'spend' || e.type === 'transfer') {
+    const amt = e.amountInr != null ? `₹${e.amountInr}` : e.type;
     return `${amt}${e.category ? ` (${e.category})` : ''}${e.label ? ` · ${e.label}` : ''}`;
   }
   if (e.type === 'sleep') {
@@ -280,17 +279,17 @@ export function buildBrief(
         break;
       case 'spend':
         if (e.amountInr != null) {
-          if (e.category === 'bills' || e.category === 'one_off') {
+          if (isOneOffSpend(e)) {
             hasExcludedSpend = true;
             excludedSpend += e.amountInr;
           } else {
             hasDaySpend = true;
             daySpend += e.amountInr;
-            if (e.category === 'transport') {
+            if (isCommuteSpend(e)) {
               hasCommuteSpend = true;
               commuteSpend += e.amountInr;
             }
-            if (e.category && DELIVERY_CATEGORIES.has(e.category)) {
+            if (isDeliverySpend(e)) {
               hasDeliverySpend = true;
               deliverySpend += e.amountInr;
             }

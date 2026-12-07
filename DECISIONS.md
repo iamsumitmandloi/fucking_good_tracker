@@ -106,3 +106,16 @@ Owner answers to the 12 open questions on `feat/firebase-web-mcp` (`815291c`). C
 71. **Study sessions: undecided.** They stay `study` events for now. The owner wants to design something richer later, maybe a separate type or object like the sheet's Study Sessions tab.
 72. **MCP-only gate.** The sheet and the MCP both stay on for a 15–30 day trial. The sheet stops only when all of these are true: the live deploy is verified to run this branch; sheet rows from 3 Dec onward are imported; the sleep and steps metric bugs are fixed; brief and sheet numbers match through the trial; reviews (#65) have a home in Firestore; and spend categorisation is improved (scope to be defined).
 73. **Metric bugs fixed (2026-12-07).** Worker `stats.ts`: sleep is grouped by wake date with the app's rule (bedtime at or after 12:00 wakes the next day), hours come from `qty` or else `time`→`end_time`, and `sleepNights`/`sleepAvgH` count wake dates, not rows. App `metrics.dart`: daily steps take `MAX`. Tests: `mcp.test.ts` "sleep counts on the wake day", `viewer_test.dart` "steps: two rows on one day take the max". Known gap: an afternoon nap (bed ≥ 12:00) still lands on the next wake date in both app and worker, until naps get their own type (#63). The live worker runs old code until it is redeployed.
+
+## 2026-12-07 (Spend system)
+
+Spec: `docs/SPEND_SYSTEM.md`. It applies the owner's answers below.
+
+74. **Spend is tracking only.** No budgets, targets or "₹X left" countdowns.
+75. **Spend rows get new fields.** `category` comes from a fixed `category.subcategory` list. The other fields are `channel` (blank = bought at a shop), `merchant`, `bucket` (`fixed` | `non_monthly` | `flex`), `orderRef`, `payRef`, and `place` (`thane_room` | `dewas_home`, only on `housing` and `bills`). Stored names are camelCase. MCP input also takes snake_case (`order_ref`, `pay_ref`). Daily burn counts `flex` only.
+76. **Money that is not spend uses a new `transfer` type.** `amount_inr` is allowed on it. Its `category` is one of `to_person`, `own_account`, `cash_withdrawal`, `repayment`, `investment`, `emi`, `credit_card_payment`, `credit_card_cash_withdrawal`. Transfers are never counted as spend.
+77. **Migrate by void + replace.** A one-time script voids each of the ~254 old spend rows with `fix_event` and writes a new row with the new fields. Baskets with known item prices are split. Baskets without item prices become one `mixed` row. The script writes a reviewable plan file first. It runs live only after the owner approves.
+78. **No merchant rules table for now.** A merchant cannot tell the category: one payee sells more than one kind of thing. Revisit when an SMS/notification source can confirm items with the owner.
+79. **Duplicate alerts are rejected on `payRef`.** The worker refuses a `log_events` call if any spend or transfer row in it carries a `payRef` that is already stored (and not voided). Rows split from one charge share a `payRef`, so they must be logged in one call. This replaces the by-hand check in #67.
+80. **The Sheet uses the new category list too** during the 15–30 day trial (#72), so trial numbers compare 1:1.
+81. **Out of scope:** healthy/unhealthy food labels and food macros. They belong to consumption events and get their own phase later.

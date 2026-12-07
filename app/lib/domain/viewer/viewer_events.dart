@@ -26,7 +26,7 @@ abstract final class SpendCat {
   static const oneOff = 'one_off';
   static const other = 'other';
 
-  /// Left out of day-to-day burn.
+  /// Left out of day-to-day burn (rows logged before the spend system, which have no bucket).
   static const nonBurn = {bills, oneOff};
 
   static const _names = {
@@ -42,10 +42,11 @@ abstract final class SpendCat {
     other: 'Other',
   };
 
+  /// "food.tea_coffee" → "Food · tea coffee".
   static String name(String? cat) {
     final c = cat ?? other;
     if (_names[c] case final n?) return n;
-    final s = c.replaceAll('_', ' ');
+    final s = c.replaceAll('.', ' · ').replaceAll('_', ' ');
     return s.isEmpty ? 'Other' : '${s[0].toUpperCase()}${s.substring(1)}';
   }
 }
@@ -57,8 +58,13 @@ extension EventViewer on Event {
 
   bool get isSpend => type == EventType.spend && amountInr != null;
 
-  /// A spend row that counts toward day-to-day burn.
-  bool get isDayToDay => isSpend && !SpendCat.nonBurn.contains(category);
+  /// A spend row that counts toward day-to-day burn: bucket `flex`, or, for rows
+  /// logged before the spend system, any category except bills / one_off.
+  bool get isDayToDay =>
+      isSpend &&
+      (bucket != null
+          ? bucket == 'flex'
+          : !SpendCat.nonBurn.contains(category));
 
   bool get isFood =>
       type == EventType.meal ||
@@ -77,8 +83,9 @@ extension EventViewer on Event {
     return l;
   }
 
-  /// "Zepto Marketplace: Groceries" → "Zepto".
-  String? get merchant {
+  /// The stored merchant, else the label's prefix: "Zepto Marketplace: Groceries" → "Zepto".
+  String? get merchantName {
+    if (merchant case final m?) return m;
     final l = label?.trim() ?? '';
     final i = l.indexOf(':');
     if (i <= 0) return null;

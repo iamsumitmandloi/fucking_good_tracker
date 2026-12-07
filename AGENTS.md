@@ -11,7 +11,7 @@ Resume by reading this file, then [`PROGRESS.md`](PROGRESS.md) (top two sections
 - **OAuth login page:** [`app/web/oauth-login.html`](app/web/oauth-login.html) (served by Firebase Hosting at `/oauth-login.html` for Google, Email/Password, or `sa_...` token authorization).
 - **Firebase config & schema:** [`firebase.json`](firebase.json), [`.firebaserc`](.firebaserc), [`firestore.rules`](firestore.rules), [`firestore.indexes.json`](firestore.indexes.json).
   - `users/{uid}`: user profile & preferences (`cigBudget`, `proteinTargetG`, `targetDate`).
-  - `users/{uid}/events/{eventId}`: append-only events (`update: if false`, 27 allowed `type` values, optional cigarette `trigger`).
+  - `users/{uid}/events/{eventId}`: append-only events (`update: if false`, 28 allowed `type` values incl. `transfer`, optional cigarette `trigger`, spend fields `channel`/`merchant`/`bucket`/`orderRef`/`payRef`/`place` per [`docs/SPEND_SYSTEM.md`](docs/SPEND_SYSTEM.md)).
   - `users/{uid}/commitments/{commitmentId}`: active weekly focus/goal (`mcp-server` reads/writes; not yet shown in Flutter UI).
   - `mcpTokens/{tokenHash}`: SHA-256 hex doc IDs storing `{uid, label, prefix, createdAt}` only (`update: if false`).
 - **Agent skill & review rules:** [`skills/starting-again/SKILL.md`](skills/starting-again/SKILL.md) (mirrored in [`app/lib/core/agent_skill.dart`](app/lib/core/agent_skill.dart)) and [`docs/REVIEW_SYSTEM.md`](docs/REVIEW_SYSTEM.md) (Sheets-era review cadence/prompt; Firestore home open per `DECISIONS.md` #65).
@@ -35,12 +35,12 @@ Resume by reading this file, then [`PROGRESS.md`](PROGRESS.md) (top two sections
 
 ## Quality gates (run after every edit)
 - **App (`cd app`):** `dart format --output=none --set-exit-if-changed lib test` → `flutter analyze` (zero issues) → `flutter test` (all pass; 14 optional backfill-fixture tests skip when `app/fixtures/events_backfill.json` is absent).
-- **Worker (`cd mcp-server`):** `npm run typecheck` (`tsc --noEmit`) → `npm test` (`node --test src/mcp.test.ts`).
+- **Worker (`cd mcp-server`):** `npm run typecheck` (`tsc --noEmit`) → `npm test` (`node --test src/mcp.test.ts src/spend_migration.test.ts`).
 
 ## Hard rules
 1. **Tokens & secrets:** Never print, log, commit, or paste tokens, service-account JSON, or `secrets.json`. Mask as `••••`. Raw `sa_...` MCP tokens are shown once in Settings and stored in Firestore only as SHA-256 hashes.
 2. **Git:** No `commit`, `push`, `branch`, `reset`, `stash`, or destructive git writes without asking the owner (`git status`, `git diff`, `git log` are fine).
-3. **Read-only app + append-only events:** Do not re-add in-app event logging or Drift/Sheets sync on this branch. Never set `amountInr` on non-`spend` events or `trigger` on non-`cigarette` events. Corrections append a `void` row via `fix_event` rather than updating events.
+3. **Read-only app + append-only events:** Do not re-add in-app event logging or Drift/Sheets sync on this branch. Never set `amountInr` on events other than `spend`/`transfer` or `trigger` on non-`cigarette` events. Corrections append a `void` row via `fix_event` rather than updating events.
 4. **Missing data is never 0:** Show `—` or chart gaps (`null` in `get_brief`). Stats ignore `dev-` and `test-` IDs, `void` rows, and voided targets.
 5. **Dates & times:** All `date` (`yyyy-MM-dd`) and `time`/`endTime` (`HH:mm`) values are IST (`+05:30`); `createdAt` is UTC ISO. Overnight sleep counts on its wake date (bedtime `>= 12:00` → next day); daily steps take `MAX`.
 6. **Design:** Dark-only theme (`AppColors`, `AppText` with Space Grotesk + Inter, `AppDims`, `SeriesColors`), touch targets ≥ 44 px, no emoji icons.

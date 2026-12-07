@@ -296,7 +296,7 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
       if (e.source == 'lazypay') {
         payLater = (payLater ?? 0) + e.amountInr!;
         payLaterCount++;
-        final m = e.merchant;
+        final m = e.merchantName;
         if (m != null && !merchants.contains(m)) merchants.add(m);
       }
     }
