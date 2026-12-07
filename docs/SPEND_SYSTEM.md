@@ -131,7 +131,7 @@ Type `transfer`, with `amount_inr` allowed. `category` is required and is one of
 2. ~~Merchant rules table~~: dropped for now (#78).
 3. Reject a repeat `pay_ref` (#79). *(Done.)*
 4. Rows sharing an `order_ref` must add up to `order_total_inr` when it is given. *(Done.)*
-5. **Migration (#77):** `mcp-server/scripts/migrate-spend.ts` (logic in `src/spend_migration.ts`). *(Plan built; live run waits for owner approval.)*
+5. **Migration (#77):** `mcp-server/scripts/migrate-spend.ts` (logic in `src/spend_migration.ts`). *(Done 2026-12-07.)*
    - `plan <events.json> <overrides.json> <outDir>`: no network. Label rules rename rows; `backfill/spend_overrides.json` holds splits and one-off picks (git-ignored: personal data). Writes `spend_migration_plan.json` and `spend_migration_review.md` to `backfill/`.
    - `apply <plan.json> --yes`: one `fix_event` per old row (void + `replacements`), token from `SA_MCP_TOKEN`, stops at the first error, safe to retry (fixed request ids). Needs the new worker deployed first.
    - 7 Dec dry run: 254 rows → 254 calls, 278 new rows, ₹35,690.37, matching the old rows. Tracked tobacco goes from ₹2,754 to ₹4,454 (7 packs out of baskets). The 15 Nov ₹1,537.14 CRED electricity bill is `dewas_home` (owner, 7 Dec).
