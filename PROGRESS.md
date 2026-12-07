@@ -8,6 +8,7 @@
 - Fixed: worker sleep → wake date (`stats.ts`), app steps → `MAX` (`metrics.dart`). See #73.
 - Gates: `mcp-server` `npm test` 5/5, `tsc --noEmit` clean; `app` format clean, `flutter analyze` zero issues, `flutter test` all pass (14 fixture tests skipped).
 - **Not live:** the worker needs `wrangler deploy` by the owner for the sleep fix to reach `get_brief`.
+- Review rules copied into `docs/REVIEW_SYSTEM.md` (bi-weekly counts from 22 Nov; next due Sun 20 Dec).
 - Next: naps as their own type (#63); reviews collection (#65); doc rewrite (#69); cig cost from spend rows (#70).
 
 ## Firebase + Web + MCP Migration (`feat/firebase-web-mcp`) ✅
