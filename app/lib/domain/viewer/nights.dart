@@ -58,6 +58,7 @@ class Night extends Equatable {
   List<Object?> get props => [bedDate, wakeDate, bedMin, wakeMin, hours];
 }
 
+/// Daytime `nap` rows are excluded — only overnight `sleep` enters night metrics.
 List<Night> nights(Iterable<Event> events) =>
     [
       for (final e in events)

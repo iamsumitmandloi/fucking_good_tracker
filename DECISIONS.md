@@ -119,3 +119,9 @@ Spec: `docs/SPEND_SYSTEM.md`. It applies the owner's answers below.
 79. **Duplicate alerts are rejected on `payRef`.** The worker refuses a `log_events` call if any spend or transfer row in it carries a `payRef` that is already stored (and not voided). Rows split from one charge share a `payRef`, so they must be logged in one call. This replaces the by-hand check in #67.
 80. **The Sheet uses the new category list too** during the 15–30 day trial (#72), so trial numbers compare 1:1.
 81. **Out of scope:** healthy/unhealthy food labels and food macros. They belong to consumption events and get their own phase later.
+
+## 2026-12-07 (Backlog clarifications & Task 1)
+
+82. **Unitemised food orders: hold spend + meal until confirmed (resolves #68).** When an order notification/email has no item list, the logging agent holds both the spend row and the meal row and asks the owner what was eaten. If the owner doesn't know, log it as an unknown meal/item (plus whatever is confirmed).
+83. **Study sessions stay `study` events for now (confirms #71).** Owner wants a dedicated design brainstorm before introducing a richer study-session schema.
+84. **Separate daytime naps with a new `nap` event type (#63, #73).** Chose a new `nap` type over a boolean flag on `sleep` because it touches fewer files: `Event` (`event.dart`), `FirestoreEventDoc` (`firestore.ts`), `firestore.rules` field lists, and night-sleep queries (`nights.dart` `e.type == EventType.sleep` and `stats.ts` `e.type !== 'sleep'`) stay schema-free and automatically exclude naps from night sleep, bedtimes, and outlier nights. `day_view.dart` renders timed naps on that day's timeline and `get_brief` reports `napMin`/`napMinutes` separately.

@@ -1,6 +1,9 @@
 /// Mirrors `EVENT_TYPES` in backend/Code.gs, plus read-only types seen in the live sheet.
 enum EventType {
   sleep('sleep'),
+
+  /// Daytime sleep, kept separate from overnight [sleep].
+  nap('nap'),
   wake('wake'),
   weight('weight'),
   cigarette('cigarette'),

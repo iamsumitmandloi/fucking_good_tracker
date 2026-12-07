@@ -3,6 +3,20 @@
 **Current branch:** `feat/firebase-web-mcp` (branched from `main`; `with_voice_loggin` preserves the voice + in-app logging implementation).
 **Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-07`).
 
+## 2026-12-07 (evening): Task 1 — separate `nap` type (`#63`, `#73`) + `#68`/`#71` decisions
+- Decisions logged in `DECISIONS.md` #82–84:
+  - `#82` (`#68`): hold both `spend` and `meal` rows on unitemised food orders and ask what was eaten (log unknown only if owner doesn't know).
+  - `#83` (`#71`): keep `study` events as-is for now until a dedicated design brainstorm.
+  - `#84` (`#63`, `#73`): separate daytime naps using a new `nap` event type (`EventType.nap`), chosen over a flag on `sleep` because it touches fewer files.
+- **Changes implemented (not yet deployed/committed):**
+  - `firestore.rules`: added `'nap'` to `isValidEventType` (verified with `firebase deploy --only firestore:rules --dry-run`).
+  - `mcp-server/src/mcp.ts` & `stats.ts`: added `'nap'` to `ALLOWED_TYPES`, excluded `nap` from overnight `sleepByWakeDate`/`sleepNights`/`sleepAvgH`, exposed `napMin`/`napMinutes` in `get_brief`, and formatted `nap` in `recentEvents`.
+  - `app/`: added `EventType.nap`, verified `nights.dart`/`metrics.dart`/`insights.dart` exclude naps from night sleep & outlier nights, and updated `day_view.dart` to show timed naps on that day's ribbon/entries and untimed naps as chips.
+  - `skills/starting-again/SKILL.md` & `app/lib/core/agent_skill.dart`: documented `sleep` vs `nap` and the `#68` unitemised order rule.
+- **Dry-run nap migration (`mcp-server/src/nap_migration.ts`, `scripts/migrate-naps.ts`):**
+  - Scanned `31` effective `sleep` rows (`backfill/events_live_2026-12-07.json`, enriched from `events_import.json`), found `3` candidates (`sleep-20261201-nap`, `sleep-20261204-nap`, `sleep-20261206-nap`) in `backfill/nap_migration_review.md` (`endTime`/`qty` omitted from `events_live_2026-12-07.json` on the Dec 4 & Dec 6 rows).
+- Needs owner: approve deploying Worker + Firestore rules + Web Hosting, and confirm/export full fields before running live `migrate-naps.ts apply`.
+
 ## 2026-12-07: spend system phases 1–2 live rollout ✅
 - Spec `docs/SPEND_SYSTEM.md`; owner decisions `DECISIONS.md` #74–81.
 - Worker: new `spend.ts` (category list, default buckets, channels, places, transfer categories). `log_events` rejects unknown categories/channels/buckets/places, adds `transfer` type, checks `order_total_inr` sums and rejects repeat `pay_ref`. `fix_event` takes `replacements[]` (for basket splits). `stats.ts` uses `bucket`, with a fallback for old rows.

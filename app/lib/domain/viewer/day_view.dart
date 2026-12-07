@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:equatable/equatable.dart';
 
 import '../../core/clock.dart';
@@ -291,6 +293,30 @@ DayView dayView(List<Event> events, String date) {
         ),
       );
       entries.add(DayEntry(m, EntryKind.money, text, amount: e.amountInr));
+    } else if (e.type == EventType.nap) {
+      if (m == null) {
+        untimed.add(name);
+        continue;
+      }
+      final endMin = minutesOf(e.endTime);
+      final durMin = endMin != null ? (endMin - m) % 1440 : _napMinutes(e);
+      if (durMin != null && durMin > 0) {
+        final end = endMin ?? (m + durMin) % 1440;
+        final durLabel = e.qty != null
+            ? ' · ${e.approx ? '~' : ''}${trimNum(e.qty)} ${e.unit?.trim().toLowerCase().startsWith('m') == true ? 'min' : 'h'}'
+            : ' · $durMin min';
+        final detail = 'Nap ${hhmmOf(m)} → ${hhmmOf(end)}$durLabel';
+        marks.add(
+          RibbonMark(
+            lane: Lane.sleep,
+            start: m,
+            end: math.min(1440, m + durMin),
+            detail: detail,
+            semantics: detail,
+          ),
+        );
+      }
+      entries.add(DayEntry(m, EntryKind.sleep, name));
     } else if (e.type == EventType.cigarette ||
         e.type == EventType.sleep ||
         e.isBus ||
@@ -331,6 +357,12 @@ DayView dayView(List<Event> events, String date) {
 String _name(Event e) {
   final l = e.label?.trim();
   switch (e.type) {
+    case EventType.nap:
+      final dur = e.qty != null
+          ? '${e.approx ? '~' : ''}${trimNum(e.qty)} ${e.unit?.trim().toLowerCase().startsWith('m') == true ? 'min' : 'h'}'
+          : (e.endTime != null ? '→ ${e.endTime}' : null);
+      final base = (l == null || l.isEmpty) ? 'Nap' : l;
+      return dur == null ? base : '$base · $dur';
     case EventType.weight:
       return '${trimNum(e.qty, digits: 2)} kg';
     case EventType.steps:
@@ -376,6 +408,12 @@ String _name(Event e) {
       final t = e.type.wire.replaceAll('_', ' ');
       return '${t[0].toUpperCase()}${t.substring(1)}';
   }
+}
+
+int? _napMinutes(Event e) {
+  if (e.qty == null) return null;
+  final u = e.unit?.trim().toLowerCase() ?? '';
+  return u.startsWith('m') ? e.qty!.round() : (e.qty! * 60).round();
 }
 
 String _cap(String s) =>

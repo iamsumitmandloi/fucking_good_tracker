@@ -30,3 +30,4 @@ backfill/*.json
 
 # Spend migration review (live personal data)
 backfill/*.md
+.superpowers/

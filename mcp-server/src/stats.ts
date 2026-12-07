@@ -50,6 +50,7 @@ export interface BriefSummary {
     oneOffOrBillsInr: number | null;
     sleepAvgH: number | null;
     sleepNights: number;
+    napMinutes: number | null;
     stepsAvg: number | null;
     studyMinutes: number | null;
     /** Days in window on which the cig count was within the budget (default 5). */
@@ -88,6 +89,7 @@ export interface DailyRow {
   steps: number | null;
   weightKg: number | null;
   sleepH: number | null;
+  napMin: number | null;
   studyMin: number | null;
   screenTimeMin: number | null;
   cd: number | null;
@@ -124,7 +126,18 @@ export function sleepHours(e: FirestoreEventDoc): number | null {
   return (((wake - bed) % 1440) + 1440) % 1440 / 60;
 }
 
-/** Hours slept per wake date; rows sharing a wake date add up. */
+/** Duration in minutes from qty (or time -> end_time). Null when unknown. */
+export function napMinutesOf(e: FirestoreEventDoc): number | null {
+  if (e.qty != null) {
+    return e.unit?.trim().toLowerCase().startsWith('m')
+      ? Math.round(e.qty)
+      : Math.round(e.qty * 60);
+  }
+  const h = sleepHours(e);
+  return h == null ? null : Math.round(h * 60);
+}
+
+/** Hours slept per wake date; rows sharing a wake date add up (night sleep only). */
 export function sleepByWakeDate(clean: FirestoreEventDoc[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const e of clean) {
@@ -161,6 +174,7 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
     let weight: number | null = null;
     let weightKey = '';
     const sleep = sleepByDay.get(date) ?? null;
+    let napMin: number | null = null;
     let study: number | null = null;
     let screen: number | null = null;
     let cd: number | null = null;
@@ -187,6 +201,11 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
           }
           break;
         }
+        case 'nap': {
+          const mins = napMinutesOf(e);
+          if (mins != null) napMin = (napMin ?? 0) + mins;
+          break;
+        }
         case 'study':
           study = (study ?? 0) + (e.qty ?? 0);
           break;
@@ -206,6 +225,7 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
       steps,
       weightKg: weight,
       sleepH: sleep == null ? null : r1(sleep),
+      napMin,
       studyMin: study == null ? null : Math.round(study),
       screenTimeMin: screen == null ? null : Math.round(screen),
       cd,
@@ -218,9 +238,10 @@ export function formatEventSummary(e: FirestoreEventDoc): string {
     const amt = e.amountInr != null ? `₹${e.amountInr}` : e.type;
     return `${amt}${e.category ? ` (${e.category})` : ''}${e.label ? ` · ${e.label}` : ''}`;
   }
-  if (e.type === 'sleep') {
-    const h = e.qty != null ? `${e.qty}h` : 'sleep';
-    return `${e.approx ? '~' : ''}${h} (${e.time ?? '?'} → ${e.endTime ?? '?'})`;
+  if (e.type === 'sleep' || e.type === 'nap') {
+    const h = e.qty != null ? `${e.qty}h` : e.type;
+    const prefix = e.type === 'nap' ? 'nap ' : '';
+    return `${prefix}${e.approx ? '~' : ''}${h} (${e.time ?? '?'} → ${e.endTime ?? '?'})`;
   }
   const qtyPart = e.qty != null ? `${e.qty}${e.unit ? ` ${e.unit}` : ''}` : '';
   return [qtyPart, e.label ?? e.type].filter(Boolean).join(' · ');
@@ -321,6 +342,7 @@ export function buildBrief(
   const sleepDays = daily.filter((d) => d.sleepH != null);
   const sleepNights = sleepDays.length;
   const sleepTotal = sleepDays.reduce((a, d) => a + (d.sleepH ?? 0), 0);
+  const napDays = daily.filter((d) => d.napMin != null);
   const cigDays = daily.filter((d) => d.cigarettes != null);
   const cdDays = daily.filter((d) => d.cd != null);
   const screenDays = daily.filter((d) => d.screenTimeMin != null);
@@ -350,6 +372,10 @@ export function buildBrief(
           ? Math.round((sleepTotal / sleepNights) * 10) / 10
           : null,
       sleepNights,
+      napMinutes:
+        napDays.length > 0
+          ? napDays.reduce((a, d) => a + (d.napMin ?? 0), 0)
+          : null,
       stepsAvg:
         stepsVals.length > 0
           ? Math.round(

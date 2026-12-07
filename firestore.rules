@@ -134,7 +134,7 @@ service cloud.firestore {
 
     function isValidEventType(eventType) {
       return eventType in [
-        'sleep', 'wake', 'weight', 'cigarette', 'tea', 'coffee', 'water_ml',
+        'sleep', 'nap', 'wake', 'weight', 'cigarette', 'tea', 'coffee', 'water_ml',
         'meal', 'snack', 'supplement', 'bus_board', 'bus_arrive', 'exercise',
         'steps', 'work', 'study', 'spend', 'energy', 'mood', 'activity',
         'note', 'void', 'drink', 'commute', 'cd', 'screen_time', 'job_action',

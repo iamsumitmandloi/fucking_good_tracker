@@ -78,6 +78,7 @@ void main() {
         Event.fromSheetRow({'id': 'a', 'date': '2026-11-17', 'type': 'dance'}),
         isNull,
       );
+      expect(EventType.fromWire('nap'), EventType.nap);
     });
   });
 

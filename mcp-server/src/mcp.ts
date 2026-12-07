@@ -20,6 +20,7 @@ import {
 
 export const ALLOWED_TYPES = new Set([
   'sleep',
+  'nap',
   'wake',
   'weight',
   'cigarette',
@@ -324,7 +325,7 @@ const TOOLS = [
   {
     name: 'log_events',
     description:
-      'Log one or more structured events from the user conversation. Separate activity and spend rows (amount_inr only on spend/transfer). Plans are never events. Missing fields stay null; mark guesses approx=true. Types: drink (non-tea/coffee drinks), commute (label=mode, e.g. rapido_car/bus/auto; pair with a spend row category=transport.ride or transport.public), cd (private; qty=1, no label), screen_time (qty=minutes, label=app), job_action (label=applied/called/interview/followup/offer, note=company), transfer (money that is not spend: to_person, own_account, cash_withdrawal, repayment, investment, emi, credit_card_payment, credit_card_cash_withdrawal). Spend: category from the fixed list; a charge covering several categories becomes one row per category with one order_ref (fees and tips get their own fees_tips row); only daily-burn rows have bucket flex.',
+      'Log one or more structured events from the user conversation. Separate activity and spend rows (amount_inr only on spend/transfer). Plans are never events. Missing fields stay null; mark guesses approx=true. Types: sleep (overnight night sleep only: time=bedtime, end_time=wake, qty=hours), nap (daytime sleep: date=nap date, time=start, end_time=wake, qty=hours; separate from night sleep), drink (non-tea/coffee drinks), commute (label=mode, e.g. rapido_car/bus/auto; pair with a spend row category=transport.ride or transport.public), cd (private; qty=1, no label), screen_time (qty=minutes, label=app), job_action (label=applied/called/interview/followup/offer, note=company), transfer (money that is not spend: to_person, own_account, cash_withdrawal, repayment, investment, emi, credit_card_payment, credit_card_cash_withdrawal). Spend: category from the fixed list; a charge covering several categories becomes one row per category with one order_ref (fees and tips get their own fees_tips row); only daily-burn rows have bucket flex.',
     inputSchema: {
       type: 'object',
       required: ['request_id', 'events'],

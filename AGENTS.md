@@ -11,7 +11,7 @@ Resume by reading this file, then [`PROGRESS.md`](PROGRESS.md) (top two sections
 - **OAuth login page:** [`app/web/oauth-login.html`](app/web/oauth-login.html) (served by Firebase Hosting at `/oauth-login.html` for Google, Email/Password, or `sa_...` token authorization).
 - **Firebase config & schema:** [`firebase.json`](firebase.json), [`.firebaserc`](.firebaserc), [`firestore.rules`](firestore.rules), [`firestore.indexes.json`](firestore.indexes.json).
   - `users/{uid}`: user profile & preferences (`cigBudget`, `proteinTargetG`, `targetDate`).
-  - `users/{uid}/events/{eventId}`: append-only events (`update: if false`, 28 allowed `type` values incl. `transfer`, optional cigarette `trigger`, spend fields `channel`/`merchant`/`bucket`/`orderRef`/`payRef`/`place` per [`docs/SPEND_SYSTEM.md`](docs/SPEND_SYSTEM.md)).
+  - `users/{uid}/events/{eventId}`: append-only events (`update: if false`, 29 allowed `type` values incl. `nap`, `transfer`, optional cigarette `trigger`, spend fields `channel`/`merchant`/`bucket`/`orderRef`/`payRef`/`place` per [`docs/SPEND_SYSTEM.md`](docs/SPEND_SYSTEM.md)).
   - `users/{uid}/commitments/{commitmentId}`: active weekly focus/goal (`mcp-server` reads/writes; not yet shown in Flutter UI).
   - `mcpTokens/{tokenHash}`: SHA-256 hex doc IDs storing `{uid, label, prefix, createdAt}` only (`update: if false`).
 - **Agent skill & review rules:** [`skills/starting-again/SKILL.md`](skills/starting-again/SKILL.md) (mirrored in [`app/lib/core/agent_skill.dart`](app/lib/core/agent_skill.dart)) and [`docs/REVIEW_SYSTEM.md`](docs/REVIEW_SYSTEM.md) (Sheets-era review cadence/prompt; Firestore home open per `DECISIONS.md` #65).

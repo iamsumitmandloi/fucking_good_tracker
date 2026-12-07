@@ -551,3 +551,54 @@ test('spend system: categories, buckets, transfers, order totals, pay_ref (docs/
   assert.equal(day5.totals.dayToDaySpendInr, 330);
   assert.equal((await db.listEvents('u3')).filter((e) => e.requestId === 'mig-old1').length, 3);
 });
+
+test('nap type stays separate from overnight sleep in validation and get_brief', async () => {
+  const db = new MemoryBackend();
+  const call = (n: number, name: string, args: Record<string, unknown>) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id: n, method: 'tools/call', params: { name, arguments: args } },
+      'u4',
+      db,
+      NOW,
+    );
+  const payload = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+  const isErr = (r: unknown) => (r as { result: { isError?: boolean } }).result.isError === true;
+
+  // Rejects amount_inr, trigger, and spend fields on nap
+  assert.ok(isErr(await call(1, 'log_events', {
+    request_id: 'n-bad-1',
+    events: [{ date: '2026-12-06', type: 'nap', amount_inr: 50 }],
+  })));
+  assert.ok(isErr(await call(2, 'log_events', {
+    request_id: 'n-bad-2',
+    events: [{ date: '2026-12-06', type: 'nap', trigger: 'tired' }],
+  })));
+
+  // Accepts overnight sleep + afternoon nap + untimed nap
+  const res = await call(3, 'log_events', {
+    request_id: 'n-ok',
+    events: [
+      { id: 's1', date: '2026-12-06', time: '02:00', end_time: '09:00', type: 'sleep', qty: 7, unit: 'h' },
+      { id: 'nap1', date: '2026-12-06', time: '17:00', end_time: '18:30', type: 'nap', qty: 1.5, unit: 'h', approx: true, label: 'Afternoon nap' },
+      { id: 's2', date: '2026-12-07', time: '00:30', end_time: '08:00', type: 'sleep', qty: 7.5, unit: 'h' },
+      { id: 'nap2', date: '2026-12-07', type: 'nap', label: 'Afternoon nap' },
+    ],
+  });
+  assert.equal(payload(res).added, 4);
+
+  const brief = payload(await call(4, 'get_brief', { days: 2, end_date: '2026-12-07' }));
+  // Night sleep ignores nap1 (even though 17:00 is >= 12:00) and nap2
+  assert.deepEqual(
+    brief.daily.map((d: { sleepH: number | null; napMin: number | null }) => [d.sleepH, d.napMin]),
+    [
+      [7, 90],
+      [7.5, null],
+    ],
+  );
+  assert.equal(brief.totals.sleepNights, 2);
+  assert.equal(brief.totals.sleepAvgH, 7.3);
+  assert.equal(brief.totals.napMinutes, 90);
+  const napSummary = brief.recentEvents.find((e: { id: string }) => e.id === 'nap1')?.summary;
+  assert.equal(napSummary, 'nap ~1.5h (17:00 → 18:30)');
+});

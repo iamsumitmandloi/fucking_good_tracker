@@ -435,5 +435,126 @@ void main() {
       expect(confidence(21, consistent: true), 4);
       expect(confidence(42, consistent: true), 5);
     });
+
+    test(
+      'daytime naps never enter night sleep, bedtime stats, or outlierNight',
+      () {
+        final w = daysEnding('2026-12-07');
+        final es = [
+          ev(
+            'n1',
+            '2026-12-01',
+            EventType.sleep,
+            time: '01:00',
+            end: '08:30',
+            qty: 7.5,
+          ),
+          ev(
+            'n2',
+            '2026-12-02',
+            EventType.sleep,
+            time: '00:00',
+            end: '08:00',
+            qty: 8,
+          ),
+          ev(
+            'n3',
+            '2026-12-03',
+            EventType.sleep,
+            time: '01:00',
+            end: '07:00',
+            qty: 6,
+          ),
+          ev(
+            'n4',
+            '2026-12-04',
+            EventType.sleep,
+            time: '00:00',
+            end: '09:00',
+            qty: 9,
+          ),
+          ev(
+            'nap4',
+            '2026-12-04',
+            EventType.nap,
+            label: 'Afternoon nap',
+            approx: true,
+          ),
+          ev(
+            'n5',
+            '2026-12-05',
+            EventType.sleep,
+            time: '01:00',
+            end: '09:00',
+            qty: 8,
+          ),
+          ev(
+            'n6',
+            '2026-12-06',
+            EventType.sleep,
+            time: '00:00',
+            end: '06:00',
+            qty: 6,
+          ),
+          ev(
+            'nap6',
+            '2026-12-06',
+            EventType.nap,
+            time: '17:00',
+            end: '18:30',
+            qty: 1.5,
+            label: 'Afternoon nap',
+            approx: true,
+          ),
+          ev(
+            'n7',
+            '2026-12-07',
+            EventType.sleep,
+            time: '00:30',
+            end: '08:00',
+            qty: 7.5,
+          ),
+        ];
+
+        final m = weekMetrics(es, w);
+        // Monday 7 Dec has ONLY its 7.5h night sleep (17:00 nap does not spill into Mon 7).
+        expect(m.sleep.last, 7.5);
+        expect(m.nights.length, 7);
+        expect(m.bedtime?.count, 7);
+        expect(outlierNight(m), isNull);
+        expect(
+          insightCards(m).where((c) => c.title.contains('stands out')),
+          isEmpty,
+        );
+
+        // Timed nap shows on its own day ribbon (Sun 6) + entry list.
+        final sun = dayView(es, '2026-12-06');
+        final sunSleepMarks = sun.marks
+            .where((x) => x.lane == Lane.sleep)
+            .toList();
+        expect(
+          sunSleepMarks.any(
+            (x) =>
+                x.start == 1020 &&
+                x.end == 1110 &&
+                x.detail == 'Nap 17:00 → 18:30 · ~1.5 h',
+          ),
+          isTrue,
+        );
+        expect(
+          sun.entries.any(
+            (x) =>
+                x.minute == 1020 &&
+                x.kind == EntryKind.sleep &&
+                x.text == 'Afternoon nap · ~1.5 h',
+          ),
+          isTrue,
+        );
+
+        // Untimed nap goes to untimed chips on its day (Thu 4).
+        final thu = dayView(es, '2026-12-04');
+        expect(thu.untimed, contains('Afternoon nap'));
+      },
+    );
   });
 }
