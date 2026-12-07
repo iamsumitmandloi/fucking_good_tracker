@@ -99,6 +99,45 @@ export function isOneOffSpend(e: FirestoreEventDoc): boolean {
   return e.category != null && ONE_OFF_CATEGORIES.has(e.category);
 }
 
+function minutesOf(t: string | null | undefined): number | null {
+  if (!t) return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function addDays(date: string, n: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/** Same rule as the app (nights.dart): bedtime at or after 12:00 wakes the next day. */
+export function sleepWakeDate(e: FirestoreEventDoc): string {
+  const bed = minutesOf(e.time);
+  return bed != null && bed >= 720 ? addDays(e.date, 1) : e.date;
+}
+
+/** qty, else time -> end_time. Null when neither is known. */
+export function sleepHours(e: FirestoreEventDoc): number | null {
+  if (e.qty != null) return e.qty;
+  const bed = minutesOf(e.time);
+  const wake = minutesOf(e.endTime);
+  if (bed == null || wake == null) return null;
+  return (((wake - bed) % 1440) + 1440) % 1440 / 60;
+}
+
+/** Hours slept per wake date; rows sharing a wake date add up. */
+export function sleepByWakeDate(clean: FirestoreEventDoc[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const e of clean) {
+    if (e.type !== 'sleep') continue;
+    const h = sleepHours(e);
+    if (h == null) continue;
+    const d = sleepWakeDate(e);
+    out.set(d, (out.get(d) ?? 0) + h);
+  }
+  return out;
+}
+
 function r1(n: number): number {
   return Math.round(n * 10) / 10;
 }
@@ -107,6 +146,7 @@ function r2(n: number): number {
 }
 
 export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): DailyRow[] {
+  const sleepByDay = sleepByWakeDate(clean);
   const byDate = new Map<string, FirestoreEventDoc[]>();
   for (const e of clean) {
     const list = byDate.get(e.date);
@@ -121,7 +161,7 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
     let steps: number | null = null;
     let weight: number | null = null;
     let weightKey = '';
-    let sleep: number | null = null;
+    const sleep = sleepByDay.get(date) ?? null;
     let study: number | null = null;
     let screen: number | null = null;
     let cd: number | null = null;
@@ -148,9 +188,6 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
           }
           break;
         }
-        case 'sleep':
-          if (e.qty != null) sleep = (sleep ?? 0) + e.qty;
-          break;
         case 'study':
           study = (study ?? 0) + (e.qty ?? 0);
           break;
@@ -213,8 +250,6 @@ export function buildBrief(
   let hasDaySpend = false;
   let excludedSpend = 0;
   let hasExcludedSpend = false;
-  let sleepTotal = 0;
-  let sleepNights = 0;
   let studyMin = 0;
   let hasStudy = false;
   let approxEvents = 0;
@@ -268,12 +303,6 @@ export function buildBrief(
         jobKinds[kind] = (jobKinds[kind] ?? 0) + (e.qty ?? 1);
         break;
       }
-      case 'sleep':
-        if (e.qty != null) {
-          sleepTotal += e.qty;
-          sleepNights++;
-        }
-        break;
       case 'steps':
         if (e.qty != null) {
           const prev = maxStepsByDay.get(e.date) ?? 0;
@@ -289,6 +318,10 @@ export function buildBrief(
 
   const stepsVals = Array.from(maxStepsByDay.values());
   const daily = buildDailyRows(clean, windowDays);
+  // Sleep is per wake date (a night logged the day before the window can wake inside it).
+  const sleepDays = daily.filter((d) => d.sleepH != null);
+  const sleepNights = sleepDays.length;
+  const sleepTotal = sleepDays.reduce((a, d) => a + (d.sleepH ?? 0), 0);
   const cigDays = daily.filter((d) => d.cigarettes != null);
   const cdDays = daily.filter((d) => d.cd != null);
   const screenDays = daily.filter((d) => d.screenTimeMin != null);

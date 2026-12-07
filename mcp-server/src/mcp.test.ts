@@ -6,6 +6,7 @@ import type {
   FirestoreEventDoc,
 } from './firestore.ts';
 import { handleMcpRpc, type TrackerBackend } from './mcp.ts';
+import { buildBrief } from './stats.ts';
 import {
   handleOAuthAuthorizeGet,
   handleOAuthAuthorizePost,
@@ -409,4 +410,37 @@ test('new types, cig trigger and daily brief rows', async () => {
   assert.equal(brief.daily[2].spendInr, 661);
   assert.equal(brief.daily[2].oneOffInr, 650);
   assert.equal(brief.daily[2].cd, 1);
+});
+
+test('sleep counts on the wake day, like the app (nights.dart)', () => {
+  const sleep = (
+    id: string,
+    date: string,
+    time: string,
+    endTime: string | null,
+    qty: number | null,
+  ) => ({ id, date, time, endTime, qty, type: 'sleep', source: 'chat' }) as FirestoreEventDoc;
+  const brief = buildBrief(
+    [
+      // Bed 4 Dec 23:00 -> wakes 5 Dec: inside the window though logged before it.
+      sleep('n1', '2026-12-04', '23:00', '07:00', 8),
+      // Bed after midnight: wake day = logged date.
+      sleep('n2', '2026-12-06', '00:30', '08:00', 7.5),
+      // Bed 6 Dec 23:30 -> wakes 7 Dec.
+      sleep('n3', '2026-12-06', '23:30', '06:30', 7),
+      // No qty: hours from time to end_time (2h), same wake day as n3.
+      sleep('n5', '2026-12-07', '03:00', '05:00', null),
+      // Bed 7 Dec 23:00 -> wakes 8 Dec: outside the window.
+      sleep('n4', '2026-12-07', '23:00', null, 6),
+    ],
+    [],
+    3,
+    '2026-12-07',
+  );
+  assert.deepEqual(
+    brief.daily.map((d) => d.sleepH),
+    [8, 7.5, 9],
+  );
+  assert.equal(brief.totals.sleepNights, 3);
+  assert.equal(brief.totals.sleepAvgH, 8.2);
 });

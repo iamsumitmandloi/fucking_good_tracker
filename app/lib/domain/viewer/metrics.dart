@@ -301,11 +301,12 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
       }
     }
 
+    // One total a day; a later, higher count supersedes an earlier one.
+    final stepRows = ofType(d, EventType.steps).where((e) => e.qty != null);
     steps.add(
-      sumOrNull(
-        ofType(d, EventType.steps).where((e) => e.qty != null),
-        (e) => e.qty!,
-      ),
+      stepRows.isEmpty
+          ? null
+          : stepRows.map((e) => e.qty!).reduce((a, b) => a > b ? a : b),
     );
   }
 

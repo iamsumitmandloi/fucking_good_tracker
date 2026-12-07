@@ -266,6 +266,14 @@ void main() {
       expect(weekMetrics(es, week).cigs.last, 2);
     });
 
+    test('steps: two rows on one day take the max, not the sum', () {
+      final es = [
+        ev('a', '2026-11-17', EventType.steps, qty: 4000),
+        ev('b', '2026-11-17', EventType.steps, qty: 9000),
+      ];
+      expect(weekMetrics(es, week).steps.last, 9000);
+    });
+
     test('missing days are null, never zero; averages skip them', () {
       final es = [
         ev('a', '2026-11-11', EventType.cigarette, qty: 4),
