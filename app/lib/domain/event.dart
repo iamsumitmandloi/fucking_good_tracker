@@ -27,6 +27,7 @@ class Event extends Equatable {
     this.orderRef,
     this.payRef,
     this.place,
+    this.purpose,
     this.createdAt,
   });
 
@@ -70,6 +71,9 @@ class Event extends Equatable {
   /// thane_room | dewas_home (housing and bills only).
   final String? place;
 
+  /// office | other (transport.* spend only).
+  final String? purpose;
+
   /// ISO UTC, set by the server.
   final String? createdAt;
 
@@ -105,6 +109,7 @@ class Event extends Equatable {
       orderRef: cellStrOrNull(row['orderRef'] ?? row['order_ref']),
       payRef: cellStrOrNull(row['payRef'] ?? row['pay_ref']),
       place: cellStrOrNull(row['place']),
+      purpose: cellStrOrNull(row['purpose']),
       createdAt: createdIso,
     );
   }
@@ -142,6 +147,7 @@ class Event extends Equatable {
     'order_ref': ?orderRef,
     'pay_ref': ?payRef,
     'place': ?place,
+    'purpose': ?purpose,
     'created_at': ?createdAt,
   };
 
@@ -167,6 +173,7 @@ class Event extends Equatable {
     'orderRef': ?orderRef,
     'payRef': ?payRef,
     'place': ?place,
+    'purpose': ?purpose,
     'requestId': ?requestId,
     'createdAt': ?createdAt,
   };
@@ -198,6 +205,7 @@ class Event extends Equatable {
     orderRef: orderRef,
     payRef: payRef,
     place: place,
+    purpose: purpose,
     createdAt: createdAt,
   );
 
@@ -223,6 +231,7 @@ class Event extends Equatable {
     orderRef,
     payRef,
     place,
+    purpose,
     createdAt,
   ];
 }

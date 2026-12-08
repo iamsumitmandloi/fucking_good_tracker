@@ -80,6 +80,20 @@ void main() {
       );
       expect(EventType.fromWire('nap'), EventType.nap);
     });
+
+    test('reads and round-trips transport spend purpose', () {
+      final e = Event.fromSheetRow({
+        'id': 'tr-1',
+        'date': '2026-12-06',
+        'type': 'spend',
+        'category': 'transport.ride',
+        'amount_inr': 120,
+        'purpose': 'office',
+      })!;
+      expect(e.purpose, 'office');
+      expect(Event.fromJson(e.toJson()), e);
+      expect(Event.fromFirestore(e.toFirestore()), e);
+    });
   });
 
   group('effectiveEvents', () {

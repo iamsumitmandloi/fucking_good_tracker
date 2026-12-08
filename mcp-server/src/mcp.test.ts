@@ -197,7 +197,8 @@ test('fix_event voids target and get_brief ignores voided + dev- rows', async ()
   assert.equal(brief.totals.cigarettes, null);
   assert.equal(brief.daysLogged, 1);
   assert.equal(brief.missingDates.length, 6);
-  assert.equal(brief.activeCommitment.text, '3x 30 min study');
+  assert.equal(brief.activeCommitments.length, 1);
+  assert.equal(brief.activeCommitments[0].text, '3x 30 min study');
 });
 
 test('OAuth 2.1 DCR + PKCE S256 + refresh token flow', async () => {
@@ -601,4 +602,303 @@ test('nap type stays separate from overnight sleep in validation and get_brief',
   assert.equal(brief.totals.napMinutes, 90);
   const napSummary = brief.recentEvents.find((e: { id: string }) => e.id === 'nap1')?.summary;
   assert.equal(napSummary, 'nap ~1.5h (17:00 → 18:30)');
+});
+
+test('log_events accepts purpose on transport spend', async () => {
+  const db = new MemoryBackend();
+  const res = await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'log_events',
+        arguments: {
+          request_id: 'p-ok',
+          events: [
+            {
+              id: 'tr-1',
+              date: '2026-12-06',
+              type: 'spend',
+              category: 'transport.ride',
+              amount_inr: 120,
+              purpose: 'office',
+            },
+          ],
+        },
+      },
+    },
+    'u-p1',
+    db,
+    NOW,
+  );
+  assert.equal((res?.result as { isError?: boolean }).isError, undefined);
+  const docs = await db.listEvents('u-p1');
+  assert.equal(docs[0]?.purpose, 'office');
+});
+
+test('log_events rejects purpose outside transport spend', async () => {
+  const db = new MemoryBackend();
+  const call = (id: number, ev: Record<string, unknown>) =>
+    handleMcpRpc(
+      {
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: {
+          name: 'log_events',
+          arguments: { request_id: `p-bad-${id}`, events: [ev] },
+        },
+      },
+      'u-p2',
+      db,
+      NOW,
+    );
+  const errOf = (r: unknown) =>
+    ((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text;
+  const isErr = (r: unknown) => (r as { result: { isError?: boolean } }).result.isError === true;
+
+  const foodRes = await call(1, {
+    date: '2026-12-06',
+    type: 'spend',
+    category: 'food.delivery_meal',
+    amount_inr: 250,
+    purpose: 'office',
+  });
+  assert.ok(isErr(foodRes));
+  assert.match(errOf(foodRes), /purpose is only allowed on transport spend/);
+
+  const xferRes = await call(2, {
+    date: '2026-12-06',
+    type: 'transfer',
+    category: 'to_person',
+    amount_inr: 500,
+    purpose: 'office',
+  });
+  assert.ok(isErr(xferRes));
+  assert.match(errOf(xferRes), /only allowed on spend/);
+
+  const activityRes = await call(3, {
+    date: '2026-12-06',
+    type: 'tea',
+    purpose: 'office',
+  });
+  assert.ok(isErr(activityRes));
+  assert.match(errOf(activityRes), /only allowed on spend/);
+});
+
+test('log_events rejects unknown purpose', async () => {
+  const db = new MemoryBackend();
+  const res = await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'log_events',
+        arguments: {
+          request_id: 'p-unk',
+          events: [
+            {
+              date: '2026-12-06',
+              type: 'spend',
+              category: 'transport.ride',
+              amount_inr: 120,
+              purpose: 'gym',
+            },
+          ],
+        },
+      },
+    },
+    'u-p3',
+    db,
+    NOW,
+  );
+  assert.equal((res?.result as { isError?: boolean }).isError, true);
+  const text = ((res?.result as { content: Array<{ text: string }> }).content[0]).text;
+  assert.match(text, /purpose must be one of office, other/);
+});
+
+test('fix_event replacement validates purpose', async () => {
+  const db = new MemoryBackend();
+  await db.createEventsIdempotent('u-p4', [
+    { id: 'old-tr', date: '2026-12-06', type: 'spend', amountInr: 120, category: 'transport.ride', approx: false, source: 'mcp' },
+  ]);
+  const res = await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'fix_event',
+        arguments: {
+          request_id: 'fix-p',
+          target_id: 'old-tr',
+          replacement: {
+            date: '2026-12-06',
+            type: 'spend',
+            category: 'transport.ride',
+            amount_inr: 120,
+            purpose: 'gym',
+          },
+        },
+      },
+    },
+    'u-p4',
+    db,
+    NOW,
+  );
+  assert.equal((res?.result as { isError?: boolean }).isError, true);
+  assert.equal((await db.listEvents('u-p4')).length, 1);
+});
+
+test('set_commitment twice keeps both in oldest-first order', async () => {
+  const db = new MemoryBackend();
+  const call = (id: number, name: string, args: Record<string, unknown>, now = NOW) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u-c1',
+      db,
+      now,
+    );
+  const parse = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+
+  const r1 = parse(
+    await call(1, 'set_commitment', { text: '3x 30 min study' }, new Date('2026-12-01T10:00:00.000Z')),
+  );
+  const r2 = parse(
+    await call(2, 'set_commitment', { text: 'no cigarette before 10:00' }, new Date('2026-12-02T10:00:00.000Z')),
+  );
+  assert.notEqual(r1.saved.id, r2.saved.id);
+  assert.match(r1.saved.id, /^c_20261201100000_1$/);
+  assert.match(r2.saved.id, /^c_20261202100000_2$/);
+
+  const brief = parse(await call(3, 'get_brief', { days: 7, end_date: '2026-12-07' }));
+  assert.equal('activeCommitment' in brief, false);
+  assert.deepEqual(
+    brief.activeCommitments.map((c: FirestoreCommitmentDoc) => c.text),
+    ['3x 30 min study', 'no cigarette before 10:00'],
+  );
+});
+
+test('set_commitment remove keeps the doc with status removed and removedAt', async () => {
+  const db = new MemoryBackend();
+  const call = (id: number, name: string, args: Record<string, unknown>, now = NOW) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u-c2',
+      db,
+      now,
+    );
+  const parse = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+
+  const r1 = parse(
+    await call(1, 'set_commitment', { text: '3x 30 min study' }, new Date('2026-12-01T10:00:00.000Z')),
+  );
+  await call(2, 'set_commitment', { text: 'no cigarette before 10:00' }, new Date('2026-12-02T10:00:00.000Z'));
+
+  const rmTime = new Date('2026-12-07T15:00:00.000Z');
+  await call(3, 'set_commitment', { id: r1.saved.id, remove: true }, rmTime);
+
+  const brief = parse(await call(4, 'get_brief', { days: 7, end_date: '2026-12-07' }));
+  assert.deepEqual(
+    brief.activeCommitments.map((c: FirestoreCommitmentDoc) => c.text),
+    ['no cigarette before 10:00'],
+  );
+  const all = await db.listCommitments('u-c2');
+  const removed = all.find((c) => c.id === r1.saved.id)!;
+  assert.equal(removed.status, 'removed');
+  assert.equal(removed.removedAt, rmTime.toISOString());
+});
+
+test('set_commitment update by id preserves createdAt and updates updatedAt', async () => {
+  const db = new MemoryBackend();
+  const call = (id: number, name: string, args: Record<string, unknown>, now = NOW) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u-c3',
+      db,
+      now,
+    );
+  const parse = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+
+  const t0 = new Date('2026-12-01T10:00:00.000Z');
+  const t1 = new Date('2026-12-07T12:00:00.000Z');
+  const created = parse(await call(1, 'set_commitment', { text: '3x 30 min study' }, t0));
+  const updated = parse(
+    await call(2, 'set_commitment', { id: created.saved.id, text: '4x 30 min study' }, t1),
+  );
+
+  assert.equal(updated.saved.id, created.saved.id);
+  assert.equal(updated.saved.text, '4x 30 min study');
+  assert.equal(updated.saved.createdAt, t0.toISOString());
+  assert.equal(updated.saved.updatedAt, t1.toISOString());
+});
+
+test('remove unknown commitment id fails without writing a doc', async () => {
+  const db = new MemoryBackend();
+  const res = await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'set_commitment', arguments: { id: 'c_nope', remove: true } },
+    },
+    'u-c4',
+    db,
+    NOW,
+  );
+  assert.equal((res?.result as { isError?: boolean }).isError, true);
+  const text = ((res?.result as { content: Array<{ text: string }> }).content[0]).text;
+  assert.match(text, /No commitment with id c_nope/);
+  assert.equal((await db.listCommitments('u-c4')).length, 0);
+});
+
+test('old week_ commitment with status active stays in activeCommitments', async () => {
+  const db = new MemoryBackend();
+  db.commitments.set('u-c5', [
+    {
+      id: 'week_2026-11-16',
+      weekStart: '2026-11-16',
+      text: 'Legacy commitment',
+      status: 'active',
+      createdAt: '2026-11-16T05:00:00.000Z',
+    },
+  ]);
+  const res = await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'get_brief', arguments: { days: 7, end_date: '2026-12-07' } },
+    },
+    'u-c5',
+    db,
+    NOW,
+  );
+  const brief = JSON.parse(
+    ((res?.result as { content: Array<{ text: string }> }).content[0]).text,
+  );
+  assert.deepEqual(
+    brief.activeCommitments.map((c: FirestoreCommitmentDoc) => c.id),
+    ['week_2026-11-16'],
+  );
+});
+
+test('weekly_review prompt names activeCommitments and not activeCommitment', async () => {
+  const db = new MemoryBackend();
+  const res = await handleMcpRpc(
+    { jsonrpc: '2.0', id: 1, method: 'prompts/get', params: { name: 'weekly_review' } },
+    'u-c6',
+    db,
+    NOW,
+  );
+  const text = (
+    (res?.result as { messages: Array<{ content: { text: string } }> }).messages[0]
+  ).content.text;
+  assert.ok(text.includes('activeCommitments'));
+  assert.ok(!/activeCommitment(?!s)/.test(text));
 });

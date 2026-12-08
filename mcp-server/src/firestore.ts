@@ -26,6 +26,7 @@ export interface FirestoreEventDoc {
   orderRef?: string | null;
   payRef?: string | null;
   place?: string | null;
+  purpose?: string | null;
   requestId?: string | null;
   createdAt?: string | null;
 }
@@ -36,9 +37,10 @@ export interface FirestoreCommitmentDoc {
   text: string;
   metric?: string | null;
   targetCount?: number | null;
-  status: string;
+  status: 'active' | 'removed';
   createdAt: string;
   updatedAt?: string;
+  removedAt?: string | null;
 }
 
 type FsVal =
@@ -279,14 +281,25 @@ export class FirestoreClient {
   }
 
   async listCommitments(uid: string): Promise<FirestoreCommitmentDoc[]> {
-    const res = await fetch(`${this.baseUrl}/users/${uid}/commitments`, {
-      headers: await this.headers(),
-    });
-    if (!res.ok) return [];
-    const json = (await res.json()) as { documents?: FsDoc[] };
-    return (json.documents ?? []).map((d) =>
-      decodeDoc<FirestoreCommitmentDoc>(d),
-    );
+    const out: FirestoreCommitmentDoc[] = [];
+    let pageToken: string | undefined;
+    const hdrs = await this.headers();
+    do {
+      const url = new URL(`${this.baseUrl}/users/${uid}/commitments`);
+      url.searchParams.set('pageSize', '500');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const res = await fetch(url.toString(), { headers: hdrs });
+      if (!res.ok) return out;
+      const json = (await res.json()) as {
+        documents?: FsDoc[];
+        nextPageToken?: string;
+      };
+      for (const d of json.documents ?? []) {
+        out.push(decodeDoc<FirestoreCommitmentDoc>(d));
+      }
+      pageToken = json.nextPageToken;
+    } while (pageToken);
+    return out;
   }
 
   async saveCommitment(

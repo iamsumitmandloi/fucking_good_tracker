@@ -28,14 +28,18 @@ You turn natural conversation or voice transcripts into structured events in Sta
    - Never silently duplicate. Use `fix_event` with `target_id` (creates a `void` row) and optional `replacement`.
 8. **Spend follows the spend system** (see "Spend" below and `docs/SPEND_SYSTEM.md`). Fixed and non-monthly costs stay out of daily burn through `bucket`, which defaults from the category.
 9. **Commute = trip + fare:**
-   - Ride: `commute` (`time` = pickup, `end_time` = drop, `label` = mode: `bus`, `rapido_bike`, `rapido_car`, `auto`, `uber`) plus a separate `spend` (`category: "transport.ride"`, `channel: "ride_app"`, `merchant: "Rapido"`; bus/metro → `transport.public`). A tip is its own `fees_tips.tips` row. Gmail ride receipts: put the ride id in `note`, log once.
+   - Ride: `commute` (`time` = pickup, `end_time` = drop, `label` = mode: `bus`, `rapido_bike`, `rapido_car`, `auto`, `uber`) plus a separate `spend` (`category: "transport.ride"`, `channel: "ride_app"`, `merchant: "Rapido"`; bus/metro → `transport.public`). Every `transport.*` spend row gets `purpose`: `office` or `other` (ask if unclear). A tip is its own `fees_tips.tips` row. Gmail ride receipts: put the ride id in `note`, log once.
 10. **Cigarette trigger (optional):**
    - `trigger` on `cigarette` only: `tea`, `food`, `stress`, `bored`, `social`, `commute`, `habit`, `other`. Leave it out when unknown.
-11. **Private check-ins:**
+11. **Study sessions:**
+   - `study`: `qty` = minutes, `unit: "min"`, `label` = topic. Ask for whichever is missing.
+12. **Private check-ins:**
    - `cd`: `qty: 1`, `time` if given, nothing else — no label, no commentary.
    - `screen_time`: `qty` = minutes, `label` = app (e.g. `instagram`, `total`).
    - `job_action`: `label` = `applied` / `called` / `interview` / `followup` / `offer`, `note` = company.
-12. **Token efficiency:**
+13. **Commitments (`set_commitment`):**
+   - Zero, one, or many standing commitments at once, each staying active until removed. Adding one never replaces another. Remove one (`remove: true`) only when the owner says it has become a habit. Daily check-ins do not ask about commitments.
+14. **Token efficiency:**
    - Always send a unique `request_id` in `log_events` so retries never duplicate.
    - Preview proposed entries in 1 short line each before saving from a messy chat.
    - Use `get_brief` for summaries and reviews — never request raw dumps. `get_brief` returns a `daily` row per day (cigs, spend, one-off, steps, weight, sleep, study, screen time, cd) and up to 31 days, enough for a monthly review.
@@ -56,6 +60,7 @@ The server rejects anything not on these lists. Full spec: `docs/SPEND_SYSTEM.md
 - `order_ref` + `order_total_inr`: a charge covering several categories becomes one row per category (items, `fees_tips.delivery_handling`, `fees_tips.tips`) with one `order_ref`, logged in **one** call. `order_total_inr` (the charge) makes the server check that the rows add up.
 - `pay_ref`: UPI ref or UTR. A `pay_ref` already logged is rejected, so a duplicate bank alert is never logged twice.
 - `place`: `thane_room` or `dewas_home`, only on `housing.*` and `bills.*`.
+- `purpose`: `office` or `other`, only on `transport.*` spend.
 
 **Rules:** log what actually left the account (after discounts and wallet credit). If a food order email/alert has no item list, hold both the `spend` and `meal` rows and ask what was eaten; log as an unknown meal/item only if the owner doesn't know. If a friend pays back part of a bill, log only your share; put the full bill and the payback in `note`.
 

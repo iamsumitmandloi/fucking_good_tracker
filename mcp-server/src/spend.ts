@@ -60,6 +60,8 @@ export const CHANNELS = new Set(['quick_commerce', 'food_delivery', 'ride_app', 
 
 export const PLACES = new Set(['thane_room', 'dewas_home']);
 
+export const PURPOSES = new Set(['office', 'other']);
+
 export const TRANSFER_CATEGORIES = new Set([
   'to_person',
   'own_account',

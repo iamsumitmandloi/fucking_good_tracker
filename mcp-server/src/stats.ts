@@ -71,7 +71,7 @@ export interface BriefSummary {
     approxEvents: number;
     untimedEvents: number;
   };
-  activeCommitment: FirestoreCommitmentDoc | null;
+  activeCommitments: FirestoreCommitmentDoc[];
   recentEvents: Array<{
     id: string;
     date: string;
@@ -347,10 +347,9 @@ export function buildBrief(
   const cdDays = daily.filter((d) => d.cd != null);
   const screenDays = daily.filter((d) => d.screenTimeMin != null);
   const weightDays = daily.filter((d) => d.weightKg != null);
-  const activeCommitment =
-    commitments
-      .filter((c) => c.status === 'active')
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+  const activeCommitments = commitments
+    .filter((c) => c.status === 'active')
+    .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
 
   return {
     window: {
@@ -408,7 +407,7 @@ export function buildBrief(
     jobActionsByKind: Object.keys(jobKinds).length > 0 ? jobKinds : null,
     daily,
     quality: { approxEvents, untimedEvents },
-    activeCommitment,
+    activeCommitments,
     recentEvents: inWindow.slice(-8).map((e) => ({
       id: e.id,
       date: e.date,

@@ -40,6 +40,7 @@ service cloud.firestore {
     //   - bucket: fixed | non_monthly | flex | null (spend)
     //   - orderRef, payRef: string | null (optional, <= 64 chars)
     //   - place: thane_room | dewas_home | null (housing / bills spend)
+    //   - purpose: office | other | null (transport spend)
     //   (spend categories and per-type rules are enforced in mcp-server; docs/SPEND_SYSTEM.md)
     //   - requestId: string | null (optional, <= 128 chars)
     //   - createdAt: timestamp | string | null (optional, string <= 64 chars)
@@ -52,9 +53,10 @@ service cloud.firestore {
     //   - text: string (required, 1..500 chars)
     //   - metric: string | null (optional, <= 64 chars)
     //   - targetCount: number | null (optional, 0..100000)
-    //   - status: string (required, 1..32 chars)
+    //   - status: 'active' | 'removed' (required)
     //   - createdAt: timestamp | string (required, immutable, string <= 64 chars)
     //   - updatedAt: timestamp | string (optional, string <= 64 chars)
+    //   - removedAt: timestamp | string | null (optional, string <= 64 chars)
     //
     // Collection: mcpTokens
     // Document ID: {tokenHash} (SHA-256 hex, ^[a-f0-9]{64}$)
@@ -147,7 +149,7 @@ service cloud.firestore {
         hasOnlyAllowedFields([
           'id', 'date', 'time', 'endTime', 'type', 'qty', 'unit', 'label',
           'amountInr', 'category', 'approx', 'source', 'note', 'trigger', 'requestId', 'createdAt',
-          'channel', 'merchant', 'bucket', 'orderRef', 'payRef', 'place'
+          'channel', 'merchant', 'bucket', 'orderRef', 'payRef', 'place', 'purpose'
         ]) &&
         hasRequiredFields(['id', 'date', 'type', 'approx', 'source']) &&
         data.id is string && data.id == eventId &&
@@ -170,6 +172,7 @@ service cloud.firestore {
         (!('orderRef' in data) || data.orderRef == null || (data.orderRef is string && data.orderRef.size() <= 64)) &&
         (!('payRef' in data) || data.payRef == null || (data.payRef is string && data.payRef.size() <= 64)) &&
         (!('place' in data) || data.place == null || data.place in ['thane_room', 'dewas_home']) &&
+        (!('purpose' in data) || data.purpose == null || data.purpose in ['office', 'other']) &&
         (!('requestId' in data) || data.requestId == null || (data.requestId is string && data.requestId.size() <= 128)) &&
         (!('createdAt' in data) || data.createdAt == null || isTimestampOrString(data.createdAt));
     }
@@ -177,7 +180,7 @@ service cloud.firestore {
     function isValidCommitment(data, commitmentId) {
       return isValidDocId(commitmentId) &&
         hasOnlyAllowedFields([
-          'id', 'weekStart', 'text', 'metric', 'targetCount', 'status', 'createdAt', 'updatedAt'
+          'id', 'weekStart', 'text', 'metric', 'targetCount', 'status', 'createdAt', 'updatedAt', 'removedAt'
         ]) &&
         hasRequiredFields(['id', 'weekStart', 'text', 'status', 'createdAt']) &&
         data.id is string && data.id == commitmentId &&
@@ -185,9 +188,10 @@ service cloud.firestore {
         data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
         (!('metric' in data) || data.metric == null || (data.metric is string && data.metric.size() <= 64)) &&
         (!('targetCount' in data) || data.targetCount == null || (data.targetCount is number && data.targetCount >= 0 && data.targetCount <= 100000)) &&
-        data.status is string && data.status.size() >= 1 && data.status.size() <= 32 &&
+        data.status in ['active', 'removed'] &&
         isTimestampOrString(data.createdAt) &&
-        (!('updatedAt' in data) || isTimestampOrString(data.updatedAt));
+        (!('updatedAt' in data) || isTimestampOrString(data.updatedAt)) &&
+        (!('removedAt' in data) || data.removedAt == null || isTimestampOrString(data.removedAt));
     }
 
     function isValidMcpToken(data, tokenHash) {

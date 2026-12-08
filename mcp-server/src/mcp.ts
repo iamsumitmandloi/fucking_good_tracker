@@ -6,6 +6,7 @@ import {
   BUCKETS,
   CHANNELS,
   PLACES,
+  PURPOSES,
   TRANSFER_CATEGORIES,
   defaultBucket,
   spendCategoryList,
@@ -102,6 +103,7 @@ interface RawEventInput {
   pay_ref?: string | null;
   payRef?: string | null;
   place?: string | null;
+  purpose?: string | null;
   /** Input only: the full charge the rows sharing `order_ref` must add up to. */
   order_total_inr?: number | null;
 }
@@ -203,10 +205,11 @@ function normalizeMoneyFields(
   const orderRef = cleanStr(raw.order_ref ?? raw.orderRef);
   const payRef = cleanStr(raw.pay_ref ?? raw.payRef);
   const place = cleanKey(raw.place);
+  const purpose = cleanKey(raw.purpose);
   const orderTotal = raw.order_total_inr ?? null;
 
   if (!MONEY_TYPES.has(type)) {
-    const extra = { channel, merchant, bucket, order_ref: orderRef, pay_ref: payRef, place };
+    const extra = { channel, merchant, bucket, order_ref: orderRef, pay_ref: payRef, place, purpose };
     const used = Object.entries(extra).filter(([, v]) => v !== null).map(([k]) => k);
     if (orderTotal !== null) used.push('order_total_inr');
     if (used.length) return fail(`${at}: ${used.join(', ')} only allowed on spend or transfer events`);
@@ -219,11 +222,11 @@ function normalizeMoneyFields(
         `${at}: transfer category must be one of ${Array.from(TRANSFER_CATEGORIES).join(', ')}`,
       );
     }
-    const used = Object.entries({ channel, bucket, order_ref: orderRef, place })
+    const used = Object.entries({ channel, bucket, order_ref: orderRef, place, purpose })
       .filter(([, v]) => v !== null)
       .map(([k]) => k);
     if (orderTotal !== null) used.push('order_total_inr');
-    if (used.length) return fail(`${at}: ${used.join(', ')} not allowed on transfer events`);
+    if (used.length) return fail(`${at}: ${used.join(', ')} only allowed on spend events`);
     return {
       category,
       fields: { ...(merchant ? { merchant } : {}), ...(payRef ? { payRef } : {}) },
@@ -260,6 +263,14 @@ function normalizeMoneyFields(
       return fail(`${at}: place must be one of ${Array.from(PLACES).join(', ')}`);
     }
   }
+  if (purpose) {
+    if (topCategory(category) !== 'transport') {
+      return fail(`${at}: purpose is only allowed on transport spend`);
+    }
+    if (!PURPOSES.has(purpose)) {
+      return fail(`${at}: purpose must be one of ${Array.from(PURPOSES).join(', ')}`);
+    }
+  }
   if (orderTotal !== null) {
     if (typeof orderTotal !== 'number' || orderTotal < 0) {
       return fail(`${at}: order_total_inr must be a positive number`);
@@ -275,6 +286,7 @@ function normalizeMoneyFields(
       ...(orderRef ? { orderRef } : {}),
       ...(payRef ? { payRef } : {}),
       ...(place ? { place } : {}),
+      ...(purpose ? { purpose } : {}),
     },
   };
 }
@@ -389,6 +401,11 @@ const TOOLS = [
                 enum: [...Array.from(PLACES), null],
                 description: 'Only on housing.* and bills.* spend.',
               },
+              purpose: {
+                type: ['string', 'null'],
+                enum: [...Array.from(PURPOSES), null],
+                description: 'transport.* spend only: was this trip for the office?',
+              },
               approx: { type: 'boolean' },
               source: { type: 'string' },
               note: { type: ['string', 'null'] },
@@ -431,7 +448,7 @@ const TOOLS = [
   {
     name: 'get_brief',
     description:
-      'Get compact pre-aggregated tracker stats, missing dates, quality flags, active weekly commitment, and last 8 events. Always prefer this over reading raw logs.',
+      'Get compact pre-aggregated tracker stats, missing dates, quality flags, active commitments, and last 8 events. Always prefer this over reading raw logs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -442,15 +459,23 @@ const TOOLS = [
   },
   {
     name: 'set_commitment',
-    description: 'Set or update the user active weekly commitment / focus.',
+    description:
+      'Add, update or remove a standing commitment. The user can have zero or several; each stays active until removed. Pass id to update one; id + remove:true to remove it.',
     inputSchema: {
       type: 'object',
-      required: ['text'],
       properties: {
-        text: { type: 'string' },
+        id: {
+          type: 'string',
+          description: 'Existing commitment id to update or remove',
+        },
+        text: { type: 'string', description: 'Commitment text (required when creating)' },
         metric: { type: 'string' },
         target_count: { type: 'number' },
-        week_start: { type: 'string', description: 'yyyy-MM-dd (IST)' },
+        remove: {
+          type: 'boolean',
+          description: 'Pass true with id to mark this commitment removed',
+        },
+        week_start: { type: 'string', description: 'yyyy-MM-dd (IST date it was set)' },
       },
     },
   },
@@ -521,7 +546,7 @@ export async function handleMcpRpc(
     const name = String(req.params?.name ?? '');
     const text =
       name === 'weekly_review'
-        ? 'Call get_brief(days=7), highlight patterns, call out missing_dates honestly without guilt, review activeCommitment progress, and propose one optional change via set_commitment.'
+        ? 'Call get_brief(days=7), highlight patterns, call out missing_dates honestly without guilt, review each of activeCommitments, and propose one optional change via set_commitment.'
         : 'Scan our conversation for events that actually happened to the user (skip plans/hypotheticals). Preview 1 line per entry. After confirmation, call log_events with a unique request_id.';
     return {
       jsonrpc: '2.0',
@@ -642,14 +667,72 @@ export async function handleMcpRpc(
       }
 
       if (toolName === 'set_commitment') {
+        const existingList = await backend.listCommitments(uid);
+        const targetId = typeof args.id === 'string' ? args.id.trim() : '';
+        const remove = args.remove === true;
+
+        if (remove) {
+          if (!targetId) {
+            return toolError(id, 'id is required when remove is true.');
+          }
+          const existing = existingList.find((c) => c.id === targetId);
+          if (!existing) {
+            return toolError(id, `No commitment with id ${targetId}`);
+          }
+          const doc: FirestoreCommitmentDoc = {
+            ...existing,
+            status: 'removed',
+            updatedAt: nowIso,
+            removedAt: nowIso,
+          };
+          await backend.saveCommitment(uid, doc);
+          return toolOk(id, { saved: doc });
+        }
+
+        if (targetId) {
+          const existing = existingList.find((c) => c.id === targetId);
+          if (!existing) {
+            return toolError(id, `No commitment with id ${targetId}`);
+          }
+          const nextText =
+            args.text !== undefined
+              ? String(args.text ?? '').trim()
+              : existing.text;
+          if (!nextText) {
+            return toolError(id, 'text is required.');
+          }
+          const doc: FirestoreCommitmentDoc = {
+            ...existing,
+            text: nextText.slice(0, 500),
+            metric:
+              'metric' in args
+                ? args.metric
+                  ? String(args.metric).slice(0, 64)
+                  : null
+                : (existing.metric ?? null),
+            targetCount:
+              'target_count' in args
+                ? typeof args.target_count === 'number'
+                  ? args.target_count
+                  : null
+                : (existing.targetCount ?? null),
+            status: 'active',
+            updatedAt: nowIso,
+            removedAt: null,
+          };
+          await backend.saveCommitment(uid, doc);
+          return toolOk(id, { saved: doc });
+        }
+
         const text = String(args.text ?? '').trim();
         if (!text) return toolError(id, 'text is required.');
         const weekStart =
           typeof args.week_start === 'string' && DATE_RE.test(args.week_start)
             ? args.week_start
             : istToday(now);
+        const stamp = nowIso.slice(0, 19).replace(/[-:T]/g, '');
         const doc: FirestoreCommitmentDoc = {
-          id: `week_${weekStart}`,
+          id: `c_${stamp}_${existingList.length + 1}`,
           weekStart,
           text: text.slice(0, 500),
           metric: args.metric ? String(args.metric).slice(0, 64) : null,
