@@ -61,7 +61,7 @@ class TestAppHarness {
 
   Future<void> pump(
     WidgetTester tester, [
-    String initialLocation = '/day',
+    String? initialLocation = '/day',
   ]) async {
     await tester.pumpWidget(
       StartingAgainApp(

@@ -106,14 +106,13 @@ class _AccountSection extends StatelessWidget {
               children: [
                 const _SectionTitle('Account'),
                 Text(
-                  user?.email ?? user?.uid ?? 'Not signed in',
+                  user == null ? 'Not signed in' : 'Signed in · Google account',
                   style: context.text.bodyS,
                 ),
-                if (user?.displayName != null && user!.displayName!.isNotEmpty)
-                  Text(
-                    user.displayName!,
-                    style: context.text.caption.copyWith(color: c.textDim),
-                  ),
+                Text(
+                  'Live updates on · works offline',
+                  style: context.text.caption.copyWith(color: c.textDim),
+                ),
               ],
             ),
           ),
@@ -352,75 +351,6 @@ class _DataSectionState extends State<_DataSection> {
     );
   }
 
-  Future<void> _importDialog() async {
-    final ctrl = TextEditingController();
-    final cubit = context.read<SettingsCubit>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Import Events JSON'),
-        content: SizedBox(
-          width: 440,
-          child: TextField(
-            controller: ctrl,
-            maxLines: 8,
-            decoration: const InputDecoration(
-              hintText:
-                  'Paste JSON array of events (e.g. events_backfill.json)',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Import'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true && ctrl.text.trim().isNotEmpty) {
-      try {
-        await cubit.importEventsJson(ctrl.text);
-      } on Object catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Import failed: $e')));
-        }
-      }
-    }
-    ctrl.dispose();
-  }
-
-  Future<void> _confirmDelete() async {
-    final cubit = context.read<SettingsCubit>();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete all events?'),
-        content: const Text(
-          'This permanently deletes all logged events in your account.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete all'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await cubit.deleteAllEvents();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -429,23 +359,11 @@ class _DataSectionState extends State<_DataSection> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const _SectionTitle('Your Data'),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton(
-                onPressed: _importDialog,
-                child: const Text('Import JSON'),
-              ),
-              OutlinedButton(
-                onPressed: _export,
-                child: const Text('Export JSON'),
-              ),
-              OutlinedButton(
-                onPressed: _confirmDelete,
-                child: Text('Delete all data', style: TextStyle(color: c.warn)),
-              ),
-            ],
+          OutlinedButton(onPressed: _export, child: const Text('Export JSON')),
+          const SizedBox(height: 8),
+          Text(
+            'No import or delete here. The app only reads; changes go through Claude so nothing is lost by accident.',
+            style: context.text.caption.copyWith(color: c.textDim),
           ),
         ],
       ),
@@ -485,7 +403,7 @@ class _NumberField extends StatelessWidget {
     required this.onChanged,
   });
   final String label;
-  final int value;
+  final int? value;
   final ValueChanged<int> onChanged;
 
   @override
@@ -495,14 +413,17 @@ class _NumberField extends StatelessWidget {
       children: [
         Expanded(child: Text(label, style: context.text.bodyS)),
         SizedBox(
-          width: 88,
+          width: 96,
           child: TextFormField(
             key: ValueKey('$label-$value'),
-            initialValue: '$value',
+            initialValue: value == null ? '' : '$value',
             textAlign: TextAlign.right,
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(isDense: true),
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'Not set',
+            ),
             onFieldSubmitted: (raw) {
               final v = int.tryParse(raw);
               if (v != null && v != value) onChanged(v);

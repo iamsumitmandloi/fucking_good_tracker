@@ -6,29 +6,32 @@ import 'package:material_ui/material_ui.dart';
 import '../data/firebase/auth_repository.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/settings/settings_screen.dart';
+import '../features/viewer/body/body_screen.dart';
 import '../features/viewer/day/day_screen.dart';
-import '../features/viewer/insights/insights_screen.dart';
 import '../features/viewer/money/money_view_screen.dart';
-import '../features/viewer/trends/trends_screen.dart';
-import '../features/viewer/week/week_view_screen.dart';
+import '../features/viewer/more/more_screen.dart';
+import '../features/viewer/overview/overview_screen.dart';
+import '../features/viewer/sleep/sleep_screen.dart';
+import '../features/viewer/smoking/smoking_screen.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_icon.dart';
 
 const String defaultLocation = '/day';
+
+String startLocation(double logicalWidth) =>
+    logicalWidth >= 720 ? '/overview' : '/day';
 
 typedef NavItem = (AppIcons icon, String label);
 
 List<(String path, NavItem item, Widget Function(GoRouterState) screen)>
 shellTabs() => [
   ('/day', (AppIcons.day, 'Day'), (_) => const DayScreen()),
-  ('/week', (AppIcons.rows, 'Week'), (_) => const WeekViewScreen()),
-  (
-    '/trends',
-    (AppIcons.trends, 'Trends'),
-    (s) => TrendsScreen(sleep: s.uri.queryParameters['seg'] == 'sleep'),
-  ),
+  ('/overview', (AppIcons.overview, 'Overview'), (_) => const OverviewScreen()),
+  ('/smoking', (AppIcons.cigarette, 'Smoking'), (_) => const SmokingScreen()),
+  ('/sleep', (AppIcons.sleep, 'Sleep'), (_) => const SleepScreen()),
   ('/money', (AppIcons.money, 'Money'), (_) => const MoneyViewScreen()),
-  ('/insights', (AppIcons.insights, 'Insights'), (_) => const InsightsScreen()),
+  ('/body', (AppIcons.body, 'Body'), (_) => const BodyScreen()),
+  ('/more', (AppIcons.more, 'More'), (_) => const MoreScreen()),
 ];
 
 class AuthRefreshNotifier extends ChangeNotifier {
@@ -52,14 +55,15 @@ GoRouter buildRouter({
   List<RouteBase> extraRoutes = const [],
 }) {
   final tabs = shellTabs();
+  final home = initialLocation ?? defaultLocation;
   return GoRouter(
-    initialLocation: initialLocation ?? defaultLocation,
+    initialLocation: home,
     refreshListenable: refreshListenable,
     redirect: (context, state) {
       final signedIn = auth.currentUser != null;
       final onSignIn = state.matchedLocation == '/sign-in';
       if (!signedIn && !onSignIn) return '/sign-in';
-      if (signedIn && onSignIn) return defaultLocation;
+      if (signedIn && onSignIn) return home;
       return null;
     },
     routes: [
@@ -86,8 +90,13 @@ class AppShell extends StatelessWidget {
   final StatefulNavigationShell shell;
   final List<NavItem> items;
 
-  void _select(int i) =>
-      shell.goBranch(i, initialLocation: i == shell.currentIndex);
+  static const _railIndices = [0, 1, 2, 3, 4, 5];
+  static const _bottomIndices = [0, 1, 2, 4, 6];
+
+  void _select(int branchIndex) => shell.goBranch(
+    branchIndex,
+    initialLocation: branchIndex == shell.currentIndex,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -95,12 +104,14 @@ class AppShell extends StatelessWidget {
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 720;
         if (!wide) {
+          final bottomPos = _bottomIndices.indexOf(shell.currentIndex);
+          final highlighted = bottomPos >= 0 ? bottomPos : 4;
           return Scaffold(
             body: shell,
             bottomNavigationBar: BottomNav(
-              items: items,
-              index: shell.currentIndex,
-              onTap: _select,
+              items: [for (final idx in _bottomIndices) items[idx]],
+              index: highlighted,
+              onTap: (pos) => _select(_bottomIndices[pos]),
             ),
           );
         }
@@ -109,8 +120,9 @@ class AppShell extends StatelessWidget {
           body: Row(
             children: [
               _SideRail(
-                items: items,
-                index: shell.currentIndex,
+                entries: [for (final idx in _railIndices) (idx, items[idx])],
+                groupSplitAt: 2,
+                currentBranch: shell.currentIndex,
                 onTap: _select,
                 onSettings: () => context.push('/settings'),
               ),
@@ -119,7 +131,7 @@ class AppShell extends StatelessWidget {
                 child: Align(
                   alignment: Alignment.topCenter,
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
+                    constraints: const BoxConstraints(maxWidth: 1280),
                     child: shell,
                   ),
                 ),
@@ -134,14 +146,16 @@ class AppShell extends StatelessWidget {
 
 class _SideRail extends StatelessWidget {
   const _SideRail({
-    required this.items,
-    required this.index,
+    required this.entries,
+    required this.groupSplitAt,
+    required this.currentBranch,
     required this.onTap,
     required this.onSettings,
   });
 
-  final List<NavItem> items;
-  final int index;
+  final List<(int branch, NavItem item)> entries;
+  final int groupSplitAt;
+  final int currentBranch;
   final ValueChanged<int> onTap;
   final VoidCallback onSettings;
 
@@ -160,13 +174,15 @@ class _SideRail extends StatelessWidget {
             child: Text('Starting Again', style: context.text.h2),
           ),
           const SizedBox(height: 16),
-          for (var i = 0; i < items.length; i++)
+          for (var i = 0; i < entries.length; i++) ...[
+            if (i == groupSplitAt) const SizedBox(height: 12),
             _RailItem(
-              icon: items[i].$1,
-              label: items[i].$2,
-              selected: i == index,
-              onTap: () => onTap(i),
+              icon: entries[i].$2.$1,
+              label: entries[i].$2.$2,
+              selected: entries[i].$1 == currentBranch,
+              onTap: () => onTap(entries[i].$1),
             ),
+          ],
           const Spacer(),
           _RailItem(
             icon: AppIcons.settings,

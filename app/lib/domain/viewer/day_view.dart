@@ -257,8 +257,12 @@ DayView dayView(List<Event> events, String date) {
   final untimed = <String>[];
   var untimedSpendCount = 0;
   var untimedSpend = 0.0;
+  final cdTimes = cdTimeKeys(day);
 
   for (final e in day) {
+    if (e.type == EventType.cd || isPrivateCdNote(e, cdTimes)) {
+      continue;
+    }
     final m = e.minute;
     final name = _name(e);
     if (e.isFood) {
@@ -381,8 +385,6 @@ String _name(Event e) {
       return (l == null || l.isEmpty) ? 'Coffee' : l;
     case EventType.note:
       return (l == null || l.isEmpty) ? (e.note ?? 'Note') : l;
-    case EventType.cd:
-      return 'cd';
     case EventType.screenTime:
       final mins = e.qty == null
           ? 'Screen time'

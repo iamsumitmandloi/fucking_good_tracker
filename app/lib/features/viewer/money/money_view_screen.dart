@@ -1,129 +1,378 @@
+import 'dart:math' as math;
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
-import '../../../app/widgets/common.dart';
 import '../../../core/clock.dart';
 import '../../../core/formatters.dart';
-import '../../../domain/viewer/insights.dart';
 import '../../../domain/viewer/metrics.dart';
+import '../../../domain/viewer/period.dart';
+import '../../../domain/viewer/period_metrics.dart';
 import '../../../domain/viewer/viewer_events.dart';
 import '../viewer_cubit.dart';
 import '../widgets/charts.dart';
+import '../widgets/period_bar.dart';
+import '../widgets/period_charts.dart';
+import '../widgets/viewer_cards.dart';
 import '../widgets/viewer_page.dart';
 
-/// Money tab: day-to-day burn, where it went, pay later.
+const _channelNames = {
+  'shop': 'Bought at a shop',
+  'quick_commerce': 'Quick commerce',
+  'food_delivery': 'Food delivery',
+  'ride_app': 'Ride app',
+  'online': 'Online order',
+  'bill_pay': 'Bill pay',
+};
+
+const _placeNames = {'thane_room': 'Thane room', 'dewas_home': 'Dewas home'};
+
+/// Money screen: period-aware day-to-day burn, Phase 3 views, and LazyPay.
 class MoneyViewScreen extends StatelessWidget {
   const MoneyViewScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<ViewerCubit>().state;
-    if (!s.loaded) return const SizedBox.shrink();
-    final m = s.week!;
-    final dows = [for (final d in m.days) dow3(parseDate(d)!)];
-    final oneOffDays = {for (final o in m.oneOffs) o.date};
-    final letters = dayLetters(m.days);
-    final total = m.dayToDayTotal;
+    if (!s.loaded || s.view == null) return const SizedBox.shrink();
+    final v = s.view!;
+    final m = v.metrics;
+    final prev = v.previous;
+    final money = v.money;
+
+    final fixedNmSum = (money.fixedTotal ?? 0) + (money.nonMonthlyTotal ?? 0);
+    final hasFixedNm =
+        money.fixedItems.isNotEmpty || money.nonMonthlyItems.isNotEmpty;
+
+    final cards = [
+      MetricKpiCard(
+        dotColor: context.series.money,
+        label: 'Day-to-day',
+        value: rupees(m.burnAvg),
+        unit: m.burnAvg == null ? '' : '/day',
+        subline:
+            periodDeltaText(
+              now: m.burnAvg,
+              prev: prev?.burnAvg,
+              kind: v.period.kind,
+              format: (x) => rupees(x),
+            ) ??
+            (m.dayToDayTotal == null
+                ? 'Not logged'
+                : '${rupees(m.dayToDayTotal)} in ${v.tracked.length} days'),
+        bottom: UsualBand(
+          range: v.usualBurn,
+          value: m.burnAvg,
+          unit: '',
+          format: (x) => rupees(x),
+          color: context.series.money,
+        ),
+      ),
+      MetricKpiCard(
+        dotColor: context.series.smoke,
+        label: 'Vice cost',
+        value: rupees(money.viceTotal),
+        subline: money.viceTotal == null
+            ? 'tobacco + alcohol'
+            : 'tobacco ${rupees(money.tobacco)} + alcohol ${rupees(money.alcohol)}',
+      ),
+      MetricKpiCard(
+        dotColor: context.colors.warn,
+        label: 'Convenience cost',
+        value: rupees(money.convenienceTotal),
+        subline: 'rides, delivered meals, fees and tips',
+      ),
+      MetricKpiCard(
+        dotColor: context.series.bus,
+        label: 'Bills & one-offs',
+        value: hasFixedNm ? rupees(fixedNmSum) : dash,
+        subline: hasFixedNm
+            ? 'fixed ${rupees(money.fixedTotal)} · non-monthly ${rupees(money.nonMonthlyTotal)}'
+            : 'none in this period',
+      ),
+    ];
+
     return ViewerPage(
       children: [
-        TitleRow(title: 'Money', trailing: rangeLabel(m.days)),
-        VCard(
+        const TitleRow(title: 'Money', trailing: 'tracking only, no budget'),
+        const PeriodBar(),
+        ResponsiveKpiRow(cards: cards),
+        ResponsiveSplit(
+          left: _trendCard(context, s, v),
+          right: _channelsCard(context, money),
+        ),
+        ResponsiveSplit(
+          left: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _whereItWentCard(context, m),
+              const SizedBox(height: 10),
+              _fixedAndNonMonthlyCard(context, money),
+            ],
+          ),
+          right: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _placesCard(context, money),
+              const SizedBox(height: 10),
+              _payLaterCard(context, m),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _trendCard(BuildContext context, ViewerState s, PeriodView v) {
+    final m = v.metrics;
+    final moneyCol = context.series.money;
+    switch (v.period.kind) {
+      case PeriodKind.week:
+        final byDay = <String, double?>{
+          for (var i = 0; i < m.days.length; i++) m.days[i]: m.dayToDay[i],
+        };
+        final days = v.period.days;
+        return VCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              const CardHead('Each day', note: 'day-to-day · band = usual'),
+              const SizedBox(height: 8),
+              if (m.dayToDayTotal == null)
+                const NotLogged('No spend rows in this period.')
+              else
+                DailyBars(
+                  days: days,
+                  values: [for (final d in days) byDay[d]],
+                  color: moneyCol,
+                  usual: v.usualBurn,
+                  format: rupeesCompact,
+                ),
+            ],
+          ),
+        );
+      case PeriodKind.month:
+        return VCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const CardHead('Each day', note: 'day-to-day · band = usual'),
+              const SizedBox(height: 8),
+              if (m.dayToDayTotal == null)
+                const NotLogged('No spend rows in this period.')
+              else
+                DailyBars(
+                  days: m.days,
+                  values: m.dayToDay,
+                  color: moneyCol,
+                  usual: v.usualBurn,
+                  format: rupeesCompact,
+                ),
+            ],
+          ),
+        );
+      case PeriodKind.year:
+        final months = s.yearMonths ?? const [];
+        return VCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const CardHead(
+                'Month by month',
+                note: 'day-to-day vs bills and one-offs',
+              ),
+              const SizedBox(height: 8),
+              MonthBars(
+                values: [for (final wm in months) wm?.dayToDayTotal],
+                secondaryValues: [for (final wm in months) wm?.oneOffTotal],
+                color: moneyCol,
+                secondaryColor: context.series.bus,
+                format: rupeesCompact,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
                 children: [
+                  LegendItem(
+                    Swatch(moneyCol, width: 10, height: 8),
+                    'Day-to-day',
+                  ),
+                  LegendItem(
+                    Swatch(context.series.bus, width: 10, height: 8),
+                    'Bills & one-offs',
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+    }
+  }
+
+  Widget _channelsCard(BuildContext context, MoneyPeriodBreakdown money) {
+    final entries = money.byChannel.entries.toList();
+    final max = entries.isEmpty ? 1.0 : entries.first.value;
+    return VCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const CardHead(
+            'Ordered vs bought at a shop',
+            note: 'day-to-day spending',
+          ),
+          const SizedBox(height: 8),
+          if (entries.isEmpty)
+            const NotLogged('Nothing logged in this period.')
+          else
+            for (final e in entries) ...[
+              _HorizontalBarRow(
+                label: _channelNames[e.key] ?? SpendCat.name(e.key),
+                amount: e.value,
+                max: max,
+                color: e.key == 'shop'
+                    ? context.series.food
+                    : context.series.money,
+              ),
+              const SizedBox(height: 8),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _whereItWentCard(BuildContext context, WeekMetrics m) {
+    final total = m.dayToDayTotal;
+    return VCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const CardHead('Where it went', note: 'day-to-day only'),
+          const SizedBox(height: 8),
+          if (m.categories.isEmpty || total == null || total == 0)
+            const NotLogged('Nothing to split yet.')
+          else ...[
+            RankedBars(
+              items: m.categories,
+              total: total,
+              color: context.series.money,
+            ),
+            Container(
+              padding: const EdgeInsets.only(top: 8),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: context.colors.divider)),
+              ),
+              child: _topSentence(m.categories.first, total),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _fixedAndNonMonthlyCard(
+    BuildContext context,
+    MoneyPeriodBreakdown money,
+  ) {
+    final items = [
+      for (final x in money.fixedItems) ('fixed', x),
+      for (final x in money.nonMonthlyItems) ('non-monthly', x),
+    ]..sort((a, b) => b.$2.date.compareTo(a.$2.date));
+    final c = context.colors;
+
+    return VCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const CardHead(
+            'Fixed & non-monthly',
+            note: 'plain list, never ranked against tea',
+          ),
+          const SizedBox(height: 8),
+          if (items.isEmpty)
+            const NotLogged('No fixed or non-monthly bills in this period.')
+          else
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) Divider(height: 10, color: c.divider),
+              Row(
+                children: [
+                  SizedBox(
+                    width: 52,
+                    child: Text(
+                      dayShort(parseDate(items[i].$2.date)!),
+                      style: small(context, dim: true, size: 11),
+                    ),
+                  ),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Day-to-day burn',
-                          style: small(context, size: 12),
+                          items[i].$2.text.isEmpty
+                              ? SpendCat.name(items[i].$2.category)
+                              : items[i].$2.text,
+                          style: context.text.caption.copyWith(color: c.text),
                         ),
-                        m.burnAvg == null
-                            ? Text(dash, style: context.text.statXl)
-                            : NumberWithUnit(
-                                rupees(m.burnAvg),
-                                '/day',
-                                style: context.text.statXl,
-                                unitSize: 15,
-                              ),
+                        Text(
+                          items[i].$1,
+                          style: small(context, dim: true, size: 10.5),
+                        ),
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
-                    [
-                      total == null
-                          ? 'Nothing logged'
-                          : '${rupees(total)} this week',
-                      if (m.oneOffTotal != null)
-                        '+ ${rupees(m.oneOffTotal)} one-offs',
-                    ].join('\n'),
-                    textAlign: TextAlign.right,
-                    style: small(context, size: 12).copyWith(height: 1.45),
+                    rupees(items[i].$2.amount),
+                    style: context.text.caption.copyWith(
+                      color: c.textSoft,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              if (total == null)
-                const NotLogged('No spend rows in these 7 days.')
-              else
-                BarsWithAverage(
-                  values: m.dayToDay,
-                  labels: [
-                    for (var i = 0; i < m.days.length; i++)
-                      '${letters[i]}${oneOffDays.contains(m.days[i]) ? '◆' : ''}',
-                  ],
-                  color: context.series.money,
-                  format: kAmount,
-                  avg: m.burnAvg,
-                  avgLabel: 'avg ${rupees(m.burnAvg)}',
-                  height: 122,
-                ),
-              if (m.oneOffs.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '◆ one-offs not in the bars: ${[for (final o in m.oneOffs) '${dows[m.days.indexOf(o.date)]} ${o.text.isEmpty ? SpendCat.name(o.category) : o.text} ${rupees(o.amount)}'].join(' · ')}',
-                  style: small(context),
-                ),
-              ],
             ],
-          ),
-        ),
-        VCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const CardHead('Where it went', note: 'day-to-day only'),
-              const SizedBox(height: 8),
-              if (m.categories.isEmpty || total == null || total == 0)
-                const NotLogged('Nothing to split yet.')
-              else ...[
-                RankedBars(
-                  items: m.categories,
-                  total: total,
-                  color: context.series.money,
-                ),
-                Container(
-                  padding: const EdgeInsets.only(top: 8),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(color: context.colors.divider),
-                    ),
-                  ),
-                  child: _topSentence(m.categories.first, total),
-                ),
-              ],
-            ],
-          ),
-        ),
-        VCard(
-          radius: 16,
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-          child: Row(
+        ],
+      ),
+    );
+  }
+
+  Widget _placesCard(BuildContext context, MoneyPeriodBreakdown money) {
+    final max = math.max(
+      math.max(
+        money.byPlace['thane_room'] ?? 0,
+        money.byPlace['dewas_home'] ?? 0,
+      ),
+      1.0,
+    );
+    return VCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const CardHead('Cost per place', note: 'housing and bills'),
+          const SizedBox(height: 8),
+          for (final key in const ['thane_room', 'dewas_home']) ...[
+            _HorizontalBarRow(
+              label: _placeNames[key]!,
+              amount: money.byPlace[key],
+              max: max,
+              color: context.series.bus,
+            ),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _payLaterCard(BuildContext context, WeekMetrics m) {
+    return VCard(
+      radius: 16,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
               Expanded(
                 child: Column(
@@ -135,7 +384,7 @@ class MoneyViewScreen extends StatelessWidget {
                     ),
                     Text(
                       m.payLater == null
-                          ? 'No pay-later charges this week'
+                          ? 'No pay-later charges in this period'
                           : [
                               if (m.payLaterMerchants.isNotEmpty)
                                 m.payLaterMerchants.join(', '),
@@ -152,138 +401,87 @@ class MoneyViewScreen extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ],
+          const SizedBox(height: 6),
+          Text(
+            'Transfers are never counted as spend.',
+            style: small(context, dim: true, size: 11),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _topSentence(CategoryTotal top, double total) {
     final pct = (top.amount / total * 100).round();
     final verb = top.name.endsWith('s') ? 'are' : 'is';
+    final isBasket =
+        top.category == 'mixed' || top.category == 'food.delivery_meal';
     final parts = <String>[
       if (top.orders > 1)
-        '${top.orders} ${top.category == SpendCat.quickCommerce ? 'orders' : 'entries'}'
+        '${top.orders} ${isBasket ? 'orders' : 'entries'}'
             '${top.weekend > 0 ? ', ${rupees(top.weekend)} of them on Sat–Sun' : ''}.',
-      if (top.category == SpendCat.quickCommerce)
-        "The contents of most orders aren't itemised.",
+      if (top.category == 'mixed') 'Some older baskets were not split by item.',
     ];
     return Sentence('${top.name} $verb $pct% of it.', parts.join(' '));
   }
 }
 
-/// Insights tab: pattern cards with confidence, plus what's logged.
-class InsightsBody extends StatelessWidget {
-  const InsightsBody({super.key, required this.m, required this.daysWithData});
-  final WeekMetrics m;
-  final int daysWithData;
+class _HorizontalBarRow extends StatelessWidget {
+  const _HorizontalBarRow({
+    required this.label,
+    required this.amount,
+    required this.max,
+    required this.color,
+  });
+
+  final String label;
+  final double? amount;
+  final double max;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final cards = insightCards(m);
-    return ViewerPage(
+    return Row(
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Insights', style: titleStyle(context)),
-            const SizedBox(height: 2),
-            Text(
-              daysWithData >= 21
-                  ? '$daysWithData days in.'
-                  : '$daysWithData ${daysWithData == 1 ? 'day' : 'days'} in. Patterns firm up after about 3 weeks.',
-              style: small(context, size: 12),
-            ),
-          ],
+        SizedBox(
+          width: 116,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: small(context, size: 12),
+          ),
         ),
-        if (cards.isEmpty)
-          const VCard(
-            radius: 16,
-            child: NotLogged('Not enough logged this week for a pattern yet.'),
-          ),
-        for (final c in cards)
-          VCard(
-            radius: 16,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        c.title,
-                        style: context.text.label.copyWith(
-                          fontSize: 14,
-                          height: 1.3,
-                        ),
-                      ),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Container(
+              height: 8,
+              color: context.series.missing,
+              alignment: Alignment.centerLeft,
+              child: amount == null
+                  ? null
+                  : FractionallySizedBox(
+                      widthFactor: (amount! / max).clamp(0.03, 1.0),
+                      child: Container(color: color),
                     ),
-                    const SizedBox(width: 8),
-                    ConfidenceDots(c.confidence),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  c.body,
-                  style: small(context, size: 12).copyWith(height: 1.4),
-                ),
-              ],
             ),
           ),
-        VCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      "What's logged",
-                      style: context.text.label.copyWith(fontSize: 14),
-                    ),
-                  ),
-                  const _Key(Coverage.logged, 'logged'),
-                  const SizedBox(width: 8),
-                  const _Key(Coverage.partial, 'part'),
-                  const SizedBox(width: 8),
-                  const _Key(Coverage.missing, 'missing'),
-                ],
-              ),
-              const SizedBox(height: 6),
-              CoverageGrid(rows: m.coverage, days: m.days),
-              Container(
-                margin: const EdgeInsets.only(top: 6),
-                padding: const EdgeInsets.only(top: 6),
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(color: context.colors.divider),
-                  ),
-                ),
-                child: Text(
-                  'Tell the logging agent: a time on every entry, plus water, breakfast protein and study minutes.',
-                  style: small(context, size: 12).copyWith(height: 1.4),
-                ),
-              ),
-            ],
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 60,
+          child: Text(
+            rupees(amount),
+            textAlign: TextAlign.right,
+            style: context.text.caption.copyWith(
+              color: amount == null
+                  ? context.colors.textDim
+                  : context.colors.textSoft,
+            ),
           ),
         ),
       ],
     );
   }
-}
-
-class _Key extends StatelessWidget {
-  const _Key(this.state, this.label);
-  final Coverage state;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      CoverageCell(state, width: 8, height: 8),
-      const SizedBox(width: 3),
-      Text(label, style: small(context, dim: true, size: 10)),
-    ],
-  );
 }

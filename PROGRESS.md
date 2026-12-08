@@ -1,7 +1,28 @@
 # PROGRESS
 
 **Current branch:** `feat/firebase-web-mcp` (branched from `main`; `with_voice_loggin` preserves the voice + in-app logging implementation).
-**Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-07`).
+**Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-08`).
+
+## 2026-12-08: Worker commitments/purpose + Viewer Period Redesign Foundation shipped
+- **Plan 1 (`docs/superpowers/plans/2026-12-07-worker-commitments-trip-purpose.md`) — complete:**
+  - `purpose` (`office` | `other`) added to `transport.*` spend in `mcp-server/src/spend.ts`, `mcp.ts`, `firestore.rules`, and `app/lib/domain/event.dart`.
+  - Commitments upgraded to standing zero-or-many until removed (`c_<yyyyMMddHHmmss>_<n>`, `status: 'active' | 'removed'`, `removedAt`, paginated `listCommitments`, `activeCommitments` oldest-first in `get_brief` & `weekly_review`).
+  - Logging skill updated identically in `skills/starting-again/SKILL.md` and `app/lib/core/agent_skill.dart` (`purpose`, `study` `qty`+`unit:'min'`+`label`, standing commitments).
+- **Plan 2 (`docs/superpowers/plans/2026-12-07-viewer-periods-foundation.md`) — complete:**
+  - Added calendar `Period` (`week`/`month`/`year`), `periodView` & Phase 3/period domain derivations (`period.dart`, `period_metrics.dart`), shared period state in `ViewerCubit`, `PeriodBar`/`SegmentedBar`, and `DailyBars`/`MonthBars`/`CalendarHeatmap`/`YearSquares`/`UsualBand` charts.
+  - Replaced `WeekViewScreen`, `TrendsScreen`, and `InsightsScreen` (deleted) with responsive `AppShell` (`>= 720 px` side rail starting on `/overview`; `< 720 px` 5-tab bottom bar + `/more` starting on `/day`) and period-aware `OverviewScreen`, `SmokingScreen`, `SleepScreen`, `MoneyViewScreen`, `BodyScreen`, and `MoreScreen`.
+  - Applied approved spec & decisions (#85–95): real tobacco spend (`cigPrice` removed), Phase 3 Money views + per-period LazyPay (excluding `transfer`), always-shown `Water` & `Breakfast protein` empty states, private `cd` event/note suppression in `DayView`, `>= 3` days per side pattern floor, and Spec §7 `SettingsScreen` cleanup (`'Not set'` for unset fields, email hidden, `Import JSON` / `Delete all data` removed).
+- **Review fixes (`2026-12-08`):** scoped Money channel breakdown to `isDayToDay`, fixed `DECISIONS.md` #95 (`usualRange` = 25th–75th percentile, 4+ days), showed actual `patternDays.length` in pattern fallback labels, and cached `allHistoryMetrics` + `ViewerState.yearMonths` in `ViewerCubit` (`monthsOfYear` removed from all screen `build()` methods).
+- **Verified & deployed (`2026-12-08`):**
+  - `mcp-server/`: `npm run typecheck` clean; `npm test` `22 passed, 0 failed`. Deployed to `https://starting-again-mcp.starting-again.workers.dev` (Version ID: `dc7b9608-9fcf-464f-a271-977092d34e99`).
+  - `firestore.rules`: compiled and released to `starting-again-tracker` (`cloud.firestore`).
+  - `app/`: `dart format` (`69 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`67 passed, 14 skipped` optional live backfill fixture tests), `flutter build web --release` deployed to Firebase Hosting (`https://starting-again-tracker.web.app`).
+  - Still open (next phase): Plan C screens (`/food`, `/work`, `/notes`), Reviews & Check-ins store, and interactive signed-in Chrome visual verification.
+
+## 2026-12-07 (night): viewer redesign designed and approved
+- Spec approved: `docs/superpowers/specs/2026-12-07-viewer-periods-redesign-design.md`. Owner decisions `DECISIONS.md` #85–90.
+- Mockup v3 (brainstorm companion, real data 11 Nov–7 Dec): 11 screens × Week/Month/Year × desktop/phone, checked with no errors.
+- Not done: implementation plan, worker changes for commitments (#87) and trip `purpose` (#90), reviews store (other agent; must follow #86). Nothing committed.
 
 ## 2026-12-07 (evening): Task 1 — separate `nap` type (`#63`, `#73`) + `#68`/`#71` decisions
 - Decisions logged in `DECISIONS.md` #82–84:

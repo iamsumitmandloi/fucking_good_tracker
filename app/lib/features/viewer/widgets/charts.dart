@@ -10,12 +10,17 @@ import '../../../domain/viewer/metrics.dart';
 import '../../../domain/viewer/nights.dart';
 import 'viewer_page.dart';
 
-TextPainter _tp(String s, TextStyle st) => TextPainter(
+TextPainter _tp(String s, TextStyle st) => paintText(s, st);
+
+TextPainter paintText(String s, TextStyle st) => TextPainter(
   text: TextSpan(text: s, style: st),
   textDirection: TextDirection.ltr,
 )..layout();
 
-void _dashedH(Canvas c, double x0, double x1, double y, Paint p) {
+void _dashedH(Canvas c, double x0, double x1, double y, Paint p) =>
+    dashedHorizontal(c, x0, x1, y, p);
+
+void dashedHorizontal(Canvas c, double x0, double x1, double y, Paint p) {
   for (var x = x0; x < x1; x += 7) {
     c.drawLine(Offset(x, y), Offset(math.min(x + 4, x1), y), p);
   }

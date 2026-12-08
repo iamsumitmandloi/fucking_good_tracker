@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/clock.dart';
@@ -8,7 +9,9 @@ import '../../core/streams.dart';
 import '../../data/repo/events_repository.dart';
 import '../../data/repo/settings_repository.dart';
 import '../../domain/event.dart';
-import '../../domain/viewer/metrics.dart';
+import '../../domain/viewer/metrics.dart' show WeekMetrics;
+import '../../domain/viewer/period.dart';
+import '../../domain/viewer/period_metrics.dart';
 import '../../domain/viewer/viewer_events.dart';
 
 class ViewerState extends Equatable {
@@ -16,7 +19,11 @@ class ViewerState extends Equatable {
     this.loaded = false,
     this.events = const [],
     this.today = '',
-    this.week,
+    this.kind = PeriodKind.week,
+    this.chosen = const {},
+    this.view,
+    this.yearMonths,
+    this.firstDate,
     this.settings = const AppSettings(),
     this.refreshedAt,
     this.focusDay,
@@ -31,8 +38,19 @@ class ViewerState extends Equatable {
   /// IST date.
   final String today;
 
-  /// The 7 days ending [today].
-  final WeekMetrics? week;
+  final PeriodKind kind;
+
+  /// Explicitly stepped period per kind; null = current period containing [today].
+  final Map<PeriodKind, Period?> chosen;
+
+  final PeriodView? view;
+
+  /// Non-null only when [kind] == [PeriodKind.year]; 12 slots Jan–Dec.
+  final List<WeekMetrics?>? yearMonths;
+
+  /// Earliest event date, or null when no events exist.
+  final String? firstDate;
+
   final AppSettings settings;
 
   /// Last update timestamp, UTC.
@@ -43,14 +61,35 @@ class ViewerState extends Equatable {
 
   String get dayShown => focusDay ?? today;
 
-  ViewerState withFocus(String? day) => ViewerState(
-    loaded: loaded,
-    events: events,
-    today: today,
-    week: week,
-    settings: settings,
-    refreshedAt: refreshedAt,
-    focusDay: day == today ? null : day,
+  Period get period => chosen[kind] ?? Period.containing(kind, today);
+
+  ViewerState copyWith({
+    bool? loaded,
+    List<Event>? events,
+    String? today,
+    PeriodKind? kind,
+    Map<PeriodKind, Period?>? chosen,
+    PeriodView? view,
+    List<WeekMetrics?>? yearMonths,
+    bool clearYearMonths = false,
+    String? firstDate,
+    bool clearFirstDate = false,
+    AppSettings? settings,
+    DateTime? refreshedAt,
+    String? focusDay,
+    bool clearFocus = false,
+  }) => ViewerState(
+    loaded: loaded ?? this.loaded,
+    events: events ?? this.events,
+    today: today ?? this.today,
+    kind: kind ?? this.kind,
+    chosen: chosen ?? this.chosen,
+    view: view ?? this.view,
+    yearMonths: clearYearMonths ? null : (yearMonths ?? this.yearMonths),
+    firstDate: clearFirstDate ? null : (firstDate ?? this.firstDate),
+    settings: settings ?? this.settings,
+    refreshedAt: refreshedAt ?? this.refreshedAt,
+    focusDay: clearFocus ? null : (focusDay ?? this.focusDay),
   );
 
   /// Every date with at least one event, oldest first.
@@ -61,7 +100,11 @@ class ViewerState extends Equatable {
     loaded,
     events,
     today,
-    week,
+    kind,
+    chosen,
+    view,
+    yearMonths,
+    firstDate,
     settings,
     refreshedAt,
     focusDay,
@@ -73,7 +116,7 @@ class ViewerCubit extends Cubit<ViewerState> {
   ViewerCubit({
     required EventsRepository events,
     required SettingsRepository settings,
-    required Clock clock,
+    required this.clock,
   }) : super(const ViewerState()) {
     _sub =
         combineLatest([
@@ -83,23 +126,132 @@ class ViewerCubit extends Cubit<ViewerState> {
         ]).listen((v) {
           final all = viewerEvents(v[0]! as List<Event>);
           final today = clock.todayIst();
-          emit(
-            ViewerState(
-              loaded: true,
-              events: all,
-              today: today,
-              week: weekMetrics(all, daysEnding(today)),
-              settings: v[1]! as AppSettings,
-              refreshedAt: v[2] as DateTime?,
-              focusDay: state.focusDay,
-            ),
+          final dates = {for (final e in all) e.date}.toList()..sort();
+          final firstDate = dates.isEmpty ? null : dates.first;
+          final next = ViewerState(
+            loaded: true,
+            events: all,
+            today: today,
+            kind: state.kind,
+            chosen: state.chosen,
+            firstDate: firstDate,
+            settings: v[1]! as AppSettings,
+            refreshedAt: v[2] as DateTime?,
+            focusDay: state.focusDay,
           );
+          emit(_withView(next));
         });
   }
 
+  final Clock clock;
   late final StreamSubscription<List<Object?>> _sub;
 
-  void showDay(String? day) => emit(state.withFocus(day));
+  List<Event>? _historyEvents;
+  String _historyToday = '';
+  String? _historyFirstDate;
+  WeekMetrics? _historyMetrics;
+  int _historyCalcCount = 0;
+
+  List<Event>? _yearEvents;
+  String _yearToday = '';
+  String? _yearFirstDate;
+  int? _yearNumber;
+  List<WeekMetrics?>? _yearMonthsCache;
+
+  @visibleForTesting
+  int get historyCalcCount => _historyCalcCount;
+
+  WeekMetrics? _ensureHistoryMetrics(ViewerState s) {
+    if (s.firstDate == null) {
+      _historyEvents = s.events;
+      _historyToday = s.today;
+      _historyFirstDate = null;
+      _historyMetrics = null;
+      return null;
+    }
+    if (_historyEvents == null ||
+        _historyToday != s.today ||
+        _historyFirstDate != s.firstDate ||
+        !listEquals(_historyEvents, s.events)) {
+      _historyEvents = s.events;
+      _historyToday = s.today;
+      _historyFirstDate = s.firstDate;
+      _historyMetrics = allHistoryMetrics(
+        s.events,
+        firstDate: s.firstDate,
+        today: s.today,
+      );
+      if (_historyMetrics != null) _historyCalcCount++;
+    }
+    return _historyMetrics;
+  }
+
+  List<WeekMetrics?>? _ensureYearMonths(ViewerState s, String effectiveFirst) {
+    if (s.kind != PeriodKind.year) return null;
+    final y = parseDate(s.period.start)!.year;
+    if (_yearMonthsCache == null ||
+        _yearNumber != y ||
+        _yearToday != s.today ||
+        _yearFirstDate != effectiveFirst ||
+        !listEquals(_yearEvents, s.events)) {
+      _yearEvents = s.events;
+      _yearToday = s.today;
+      _yearFirstDate = effectiveFirst;
+      _yearNumber = y;
+      _yearMonthsCache = monthsOfYear(
+        s.events,
+        y,
+        firstDate: effectiveFirst,
+        today: s.today,
+      );
+    }
+    return _yearMonthsCache;
+  }
+
+  ViewerState _withView(ViewerState s) {
+    final effectiveFirst = s.firstDate ?? addDays(s.today, 1);
+    final history = _ensureHistoryMetrics(s);
+    final pv = periodView(
+      s.events,
+      s.period,
+      firstDate: effectiveFirst,
+      today: s.today,
+      allHistory: history,
+    );
+    final yearMonths = _ensureYearMonths(s, effectiveFirst);
+    return s.copyWith(
+      view: pv,
+      yearMonths: yearMonths,
+      clearYearMonths: yearMonths == null,
+    );
+  }
+
+  void showDay(String? day) {
+    final normalized = day == state.today ? null : day;
+    emit(state.copyWith(focusDay: normalized, clearFocus: normalized == null));
+  }
+
+  void setKind(PeriodKind k) {
+    if (!state.loaded || k == state.kind) return;
+    emit(_withView(state.copyWith(kind: k)));
+  }
+
+  void step(int by) {
+    if (!state.loaded || by == 0) return;
+    final cur = state.period;
+    final first = state.firstDate ?? addDays(state.today, 1);
+    if (by < 0 && !cur.hasPrev(first)) return;
+    if (by > 0 && !cur.hasNext(state.today)) return;
+    final target = cur.shift(by);
+    if (target.end.compareTo(first) < 0 ||
+        target.start.compareTo(state.today) > 0) {
+      return;
+    }
+    final nowPeriod = Period.containing(state.kind, state.today);
+    final nextChosen = Map<PeriodKind, Period?>.from(state.chosen)
+      ..[state.kind] = target == nowPeriod ? null : target;
+    emit(_withView(state.copyWith(chosen: nextChosen)));
+  }
 
   @override
   Future<void> close() async {

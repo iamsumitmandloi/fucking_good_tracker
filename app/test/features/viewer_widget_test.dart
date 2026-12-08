@@ -3,10 +3,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:starting_again/app/router.dart';
 import 'package:starting_again/domain/event.dart';
 import 'package:starting_again/domain/viewer/day_view.dart';
 import 'package:starting_again/features/auth/sign_in_screen.dart';
 import 'package:starting_again/features/viewer/day/day_screen.dart';
+import 'package:starting_again/features/viewer/overview/overview_screen.dart';
+import 'package:starting_again/features/viewer/sleep/sleep_screen.dart';
 import 'package:starting_again/features/viewer/widgets/day_ribbon.dart';
 
 import '../support/test_harness.dart';
@@ -89,41 +92,186 @@ void main() {
     await h.dispose(tester);
   });
 
-  testWidgets('Pure viewer shell: 5 tabs and zero in-app write entry points', (
-    tester,
-  ) async {
-    final h = TestAppHarness.create(events: parseRows(synthetic));
-    await h.pump(tester, '/day');
+  group('Navigation shell', () {
+    test('startLocation switches at 720px breakpoint', () {
+      expect(startLocation(719), '/day');
+      expect(startLocation(720), '/overview');
+    });
 
-    void noWrites() {
-      expect(find.byType(FloatingActionButton), findsNothing);
-      expect(find.text('+1'), findsNothing);
-      expect(find.text('Board'), findsNothing);
-      expect(find.text('Arrived'), findsNothing);
-      expect(find.text('Undo'), findsNothing);
-    }
+    testWidgets('desktop 1280x900 opens Overview with 6 rail screens', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-    for (final t in ['Day', 'Week', 'Trends', 'Money', 'Insights']) {
-      expect(find.text(t), findsWidgets);
-    }
-    expect(find.text('Today'), findsNothing);
-    expect(find.text('Study'), findsNothing);
+      final h = TestAppHarness.create(events: parseRows(synthetic));
+      await h.pump(tester, null);
+      expect(find.byType(OverviewScreen), findsOneWidget);
+      for (final label in const [
+        'Day',
+        'Overview',
+        'Smoking',
+        'Sleep',
+        'Money',
+        'Body',
+        'Settings',
+      ]) {
+        expect(find.text(label), findsWidgets);
+      }
+      await h.dispose(tester);
+    });
 
-    for (final t in ['Day', 'Week', 'Trends', 'Money', 'Insights']) {
-      await tester.tap(find.text(t).last);
-      await h.settle(tester);
-      noWrites();
-      if (t == 'Trends') {
-        await tester.tap(find.text('Sleep & body'));
+    testWidgets(
+      'phone 390x844 opens Day with 5 bottom items and More -> Sleep',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final h = TestAppHarness.create(events: parseRows(synthetic));
+        await h.pump(tester, null);
+        expect(find.byType(DayScreen), findsOneWidget);
+        final bottom = find.byType(BottomNav);
+        expect(bottom, findsOneWidget);
+        for (final label in const [
+          'Day',
+          'Overview',
+          'Smoking',
+          'Money',
+          'More',
+        ]) {
+          expect(
+            find.descendant(of: bottom, matching: find.text(label)),
+            findsOneWidget,
+          );
+        }
+        await tester.tap(
+          find.descendant(of: bottom, matching: find.text('More')),
+        );
+        await h.settle(tester);
+        await tester.tap(find.text('Sleep'));
+        await h.settle(tester);
+        expect(find.byType(SleepScreen), findsOneWidget);
+        await h.dispose(tester);
+      },
+    );
+
+    testWidgets(
+      'All screens render without overflow on 390x844 phone across periods',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final h = TestAppHarness.create(events: parseRows(synthetic));
+        await h.pump(tester, '/overview');
+        for (final route in const [
+          '/overview',
+          '/smoking',
+          '/sleep',
+          '/money',
+          '/body',
+        ]) {
+          await tester.tap(find.byKey(const Key('period-kind-week')));
+          await h.settle(tester);
+          await tester.tap(find.byKey(const Key('period-kind-month')));
+          await h.settle(tester);
+          await tester.tap(find.byKey(const Key('period-kind-year')));
+          await h.settle(tester);
+          if (route == '/overview') {
+            await tester.tap(find.text('Smoking').last);
+          } else if (route == '/smoking') {
+            await tester.tap(find.text('More').last);
+            await h.settle(tester);
+            await tester.tap(find.text('Sleep'));
+          } else if (route == '/sleep') {
+            await tester.tap(find.text('Money').last);
+          } else if (route == '/money') {
+            await tester.tap(find.text('More').last);
+            await h.settle(tester);
+            await tester.tap(find.text('Body'));
+          }
+          await h.settle(tester);
+        }
+        await h.dispose(tester);
+      },
+    );
+
+    testWidgets(
+      'All screens render without overflow on 1280x900 desktop across periods',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final h = TestAppHarness.create(events: parseRows(synthetic));
+        await h.pump(tester, null);
+        for (final label in const [
+          'Overview',
+          'Smoking',
+          'Sleep',
+          'Money',
+          'Body',
+        ]) {
+          await tester.tap(find.text(label).first);
+          await h.settle(tester);
+          for (final pk in const ['week', 'month', 'year']) {
+            await tester.tap(find.byKey(Key('period-kind-$pk')));
+            await h.settle(tester);
+            expect(tester.takeException(), isNull, reason: '$label $pk');
+          }
+        }
+        await h.dispose(tester);
+      },
+    );
+  });
+
+  testWidgets(
+    'Pure viewer shell: 6 screens and zero in-app write entry points',
+    (tester) async {
+      final h = TestAppHarness.create(events: parseRows(synthetic));
+      await h.pump(tester, '/day');
+
+      void noWrites() {
+        expect(find.byType(FloatingActionButton), findsNothing);
+        expect(find.text('+1'), findsNothing);
+        expect(find.text('Board'), findsNothing);
+        expect(find.text('Arrived'), findsNothing);
+        expect(find.text('Undo'), findsNothing);
+      }
+
+      for (final t in [
+        'Day',
+        'Overview',
+        'Smoking',
+        'Sleep',
+        'Money',
+        'Body',
+      ]) {
+        expect(find.text(t), findsWidgets);
+      }
+      expect(find.text('Today'), findsNothing);
+      expect(find.text('Study'), findsNothing);
+
+      for (final t in [
+        'Day',
+        'Overview',
+        'Smoking',
+        'Sleep',
+        'Money',
+        'Body',
+      ]) {
+        await tester.tap(find.text(t).last);
+        await h.settle(tester);
+        noWrites();
+        await tester.longPress(find.byType(ListView).first);
         await h.settle(tester);
         noWrites();
       }
-      await tester.longPress(find.byType(ListView).first);
-      await h.settle(tester);
-      noWrites();
-    }
-    await h.dispose(tester);
-  });
+      await h.dispose(tester);
+    },
+  );
 
   testWidgets('Day: ribbon tap shows the detail line', (tester) async {
     final h = TestAppHarness.create(events: parseRows(synthetic));
@@ -190,42 +338,19 @@ void main() {
     await tester.tap(find.byKey(const Key('day-next')));
     await h.settle(tester);
     expect(find.text('Tue 17 Nov'), findsOneWidget);
-
-    await tester.tap(find.text('Week').last);
-    await h.settle(tester);
-    await tester.tap(find.textContaining('Mon\n', findRichText: true));
-    await h.settle(tester);
-    expect(find.byType(DayScreen), findsOneWidget);
-    expect(find.text('Mon 16 Nov'), findsOneWidget);
     await h.dispose(tester);
   });
 
-  testWidgets('An empty day and an empty week show dashes, not zeros', (
+  testWidgets('An empty day and empty money show dashes, not zeros', (
     tester,
   ) async {
     final h = TestAppHarness.create();
     await h.pump(tester, '/day');
     expect(find.text('Nothing logged yet today'), findsOneWidget);
-    await tester.tap(find.text('Week').last);
-    await h.settle(tester);
-    expect(
-      find.text('Wed 11 – Tue 17 Nov · 0 of 7 days logged'),
-      findsOneWidget,
-    );
-    expect(find.text('0'), findsNothing);
     await tester.tap(find.text('Money').last);
     await h.settle(tester);
-    expect(find.text('No spend rows in these 7 days.'), findsOneWidget);
+    expect(find.text('No spend rows in this period.'), findsOneWidget);
     expect(find.text('₹0'), findsNothing);
-    await tester.tap(find.text('Trends').last);
-    await h.settle(tester);
-    expect(find.text('No cigarettes logged in these 7 days.'), findsOneWidget);
-    await tester.tap(find.text('Insights').last);
-    await h.settle(tester);
-    expect(
-      find.text('Not enough logged this week for a pattern yet.'),
-      findsOneWidget,
-    );
     await h.dispose(tester);
   });
 
@@ -234,6 +359,10 @@ void main() {
     await h.pump(tester, '/settings');
 
     expect(find.text('AI Agent Connection (MCP)'), findsOneWidget);
+    expect(find.text('Import JSON'), findsNothing);
+    expect(find.text('Delete all data'), findsNothing);
+    expect(find.text('test@startingagain.app'), findsNothing);
+    expect(find.text('Not set'), findsWidgets);
     await tester.tap(find.text('New token'));
     await h.settle(tester);
 
@@ -272,83 +401,44 @@ void main() {
       return f;
     }
 
-    await h.pump(tester, '/week');
+    await h.pump(tester, '/overview');
+    await tester.tap(find.byKey(const Key('period-kind-month')));
+    await h.settle(tester);
+    expect(find.text('November 2026'), findsOneWidget);
     expect(
-      find.text('Wed 11 – Tue 17 Nov · 7 of 7 days logged'),
-      findsOneWidget,
+      await see(find.textContaining('7.1', findRichText: true)),
+      findsWidgets,
     );
-    expect(await see(find.text('7.1 a day')), findsOneWidget);
-    expect(await see(find.text('6.5 h')), findsOneWidget);
-    expect(await see(find.text('avg · 2 nights 7h+')), findsOneWidget);
-    expect(await see(find.text('₹6,858')), findsOneWidget);
-    expect(await see(find.text('₹980 a day')), findsOneWidget);
-    expect(await see(find.text('+13 no time')), findsOneWidget);
     expect(
-      find.textContaining(
-        'Smoking clusters after lunch and at evening tea.',
-        findRichText: true,
-      ),
-      findsOneWidget,
+      await see(find.textContaining('6.5', findRichText: true)),
+      findsWidgets,
+    );
+    expect(
+      await see(find.textContaining('₹980', findRichText: true)),
+      findsWidgets,
     );
 
-    await tester.tap(find.text('Trends').last);
+    await tester.tap(find.text('Smoking').last);
     await h.settle(tester);
-    expect(await see(find.text('50')), findsOneWidget);
-    expect(
-      await see(find.text('7.1 a day\nhigh 13 Wed · low 4 Mon')),
-      findsOneWidget,
-    );
-    expect(await see(find.text('17 timed of 50')), findsOneWidget);
-    expect(await see(find.text('8 of 17')), findsOneWidget);
-    expect(await see(find.text('47% of timed cigarettes')), findsOneWidget);
-    expect(await see(find.text('7.8')), findsOneWidget);
-    expect(await see(find.text('5.5')), findsOneWidget);
-    expect(await see(find.text('a day · 5 vs 2 days')), findsOneWidget);
-    expect(await see(find.text('≈ ₹1,250 / week')), findsOneWidget);
+    expect(await see(find.text('50 cigarettes in total')), findsOneWidget);
+    expect(await see(find.text('17 of 50 have a time')), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('Sleep & body'),
-      -300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.text('Sleep & body'));
+    await tester.tap(find.text('Sleep').last);
     await h.settle(tester);
-    expect(await see(find.text('6.5 h')), findsOneWidget);
-    expect(await see(find.text('±1h 39m')), findsOneWidget);
-    expect(await see(find.text('2 of 7')), findsOneWidget);
     expect(
-      await see(find.text('Sat not logged. Sun 2,096, the low.')),
-      findsOneWidget,
+      await see(find.textContaining('6.5', findRichText: true)),
+      findsWidgets,
     );
+    expect(await see(find.text('2')), findsWidgets);
 
     await tester.tap(find.text('Money').last);
     await h.settle(tester);
-    expect(
-      await see(find.text('₹6,858 this week\n+ ₹3,885 one-offs')),
-      findsOneWidget,
-    );
     expect(await see(find.text('Delivery apps')), findsOneWidget);
-    expect(
-      await see(find.textContaining('₹4,134 60%', findRichText: true)),
-      findsOneWidget,
-    );
     expect(await see(find.text('₹1,821')), findsOneWidget);
     expect(
       await see(find.text('Zepto, Blink, Zomato · 3 charges')),
       findsOneWidget,
     );
-
-    await tester.tap(find.text('Insights').last);
-    await h.settle(tester);
-    expect(
-      await see(find.text('Tea and cigarettes go together')),
-      findsOneWidget,
-    );
-    expect(
-      await see(find.text('More cigarettes on office days')),
-      findsOneWidget,
-    );
-    expect(await see(find.text('17/50 timed')), findsOneWidget);
 
     await tester.tap(find.text('Day').last);
     await h.settle(tester);

@@ -39,6 +39,7 @@ class ViewerPage extends StatelessWidget {
 
 /// "Wed 11 – Tue 17 Nov".
 String rangeLabel(List<String> days) {
+  if (days.isEmpty) return '';
   final a = parseDate(days.first)!;
   final b = parseDate(days.last)!;
   final left = a.month == b.month ? dayShort(a) : dayHeader(a);
@@ -118,15 +119,18 @@ class CardHead extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Expanded(
-          child: Text(title, style: context.text.label.copyWith(fontSize: 14)),
-        ),
-        if (note != null) Text(note!, style: small(context, dim: true)),
-      ],
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 2,
+        children: [
+          Text(title, style: context.text.label.copyWith(fontSize: 14)),
+          if (note != null) Text(note!, style: small(context, dim: true)),
+        ],
+      ),
     );
   }
 }

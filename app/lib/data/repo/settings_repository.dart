@@ -10,24 +10,20 @@ class AppSettings extends Equatable {
   const AppSettings({
     this.targetDate = '',
     this.cigBudget = 5,
-    this.cigPrice = 25,
-    this.proteinTargetG = 50,
+    this.proteinTargetG,
   });
 
   final String targetDate;
   final int cigBudget;
-  final double cigPrice;
-  final int proteinTargetG;
+  final int? proteinTargetG;
 
   AppSettings copyWith({
     String? targetDate,
     int? cigBudget,
-    double? cigPrice,
     int? proteinTargetG,
   }) => AppSettings(
     targetDate: targetDate ?? this.targetDate,
     cigBudget: cigBudget ?? this.cigBudget,
-    cigPrice: cigPrice ?? this.cigPrice,
     proteinTargetG: proteinTargetG ?? this.proteinTargetG,
   );
 
@@ -39,7 +35,7 @@ class AppSettings extends Equatable {
     'email': ?email,
     'displayName': ?displayName,
     'cigBudget': cigBudget,
-    'proteinTargetG': proteinTargetG,
+    'proteinTargetG': ?proteinTargetG,
     'targetDate': targetDate,
     'updatedAt': ?updatedAt,
   };
@@ -47,19 +43,16 @@ class AppSettings extends Equatable {
   factory AppSettings.fromMap(Map<String, dynamic>? j) {
     if (j == null) return const AppSettings();
     const d = AppSettings();
+    final prot = cellInt(j['proteinTargetG']);
     return AppSettings(
       targetDate: cellDate(j['targetDate']) ?? '',
       cigBudget: (cellInt(j['cigBudget']) ?? d.cigBudget).clamp(0, 100),
-      cigPrice: cellDouble(j['cigPrice']) ?? d.cigPrice,
-      proteinTargetG: (cellInt(j['proteinTargetG']) ?? d.proteinTargetG).clamp(
-        0,
-        500,
-      ),
+      proteinTargetG: prot?.clamp(0, 500),
     );
   }
 
   @override
-  List<Object?> get props => [targetDate, cigBudget, cigPrice, proteinTargetG];
+  List<Object?> get props => [targetDate, cigBudget, proteinTargetG];
 }
 
 abstract interface class SettingsStore {

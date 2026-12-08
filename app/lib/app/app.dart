@@ -21,7 +21,7 @@ class StartingAgainApp extends StatefulWidget {
   /// Tests pass a theme without google_fonts.
   final ThemeData? theme;
 
-  /// Null opens the default tab (`/day`, or `/sign-in` when signed out).
+  /// Null opens `/overview` at `>= 720` px or `/day` below (unless signed out).
   final String? initialLocation;
 
   final List<RouteBase> extraRoutes;
@@ -34,16 +34,29 @@ class _StartingAgainAppState extends State<StartingAgainApp> {
   late final AuthRefreshNotifier _authNotifier = AuthRefreshNotifier(
     widget.deps.auth,
   );
-  late final GoRouter _router = buildRouter(
-    auth: widget.deps.auth,
-    refreshListenable: _authNotifier,
-    initialLocation: widget.initialLocation,
-    extraRoutes: widget.extraRoutes,
-  );
+  bool _routerReady = false;
+  late final GoRouter _router;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_routerReady) {
+      _routerReady = true;
+      final start =
+          widget.initialLocation ??
+          startLocation(MediaQuery.sizeOf(context).width);
+      _router = buildRouter(
+        auth: widget.deps.auth,
+        refreshListenable: _authNotifier,
+        initialLocation: start,
+        extraRoutes: widget.extraRoutes,
+      );
+    }
+  }
 
   @override
   void dispose() {
-    _router.dispose();
+    if (_routerReady) _router.dispose();
     _authNotifier.dispose();
     super.dispose();
   }

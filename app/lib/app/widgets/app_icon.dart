@@ -25,6 +25,10 @@ enum AppIcons {
   insights,
   chevronLeft,
   mic,
+  overview,
+  sleep,
+  body,
+  more,
 }
 
 class AppIcon extends StatelessWidget {
@@ -302,6 +306,40 @@ List<Path> _paths(AppIcons icon) {
           ),
         _line([12, 18, 12, 21]),
         _line([8, 21, 16, 21]),
+      ];
+    case AppIcons.overview:
+      return [
+        _rrect(3, 3, 8, 8, 2),
+        _rrect(13, 3, 8, 5, 2),
+        _rrect(13, 10, 8, 11, 2),
+        _rrect(3, 13, 8, 8, 2),
+      ];
+    case AppIcons.sleep:
+      return [
+        Path()
+          ..moveTo(19, 14.5)
+          ..arcToPoint(
+            const Offset(9.5, 5),
+            radius: const Radius.circular(8),
+            clockwise: false,
+          )
+          ..arcToPoint(
+            const Offset(19, 14.5),
+            radius: const Radius.circular(9),
+          ),
+      ];
+    case AppIcons.body:
+      return [
+        _line([3, 12, 7, 12, 10, 5, 14, 19, 17, 12, 21, 12]),
+      ];
+    case AppIcons.more:
+      return [
+        Path()
+          ..addOval(Rect.fromCircle(center: const Offset(6, 12), radius: 1.3)),
+        Path()
+          ..addOval(Rect.fromCircle(center: const Offset(12, 12), radius: 1.3)),
+        Path()
+          ..addOval(Rect.fromCircle(center: const Offset(18, 12), radius: 1.3)),
       ];
   }
 }

@@ -117,3 +117,19 @@ double? sumOrNull(Iterable<Event> es, double Function(Event) f) {
   if (es.isEmpty) return null;
   return es.fold<double>(0, (a, e) => a + f(e));
 }
+
+final _cdWordRe = RegExp(r'\bcd\b', caseSensitive: false);
+
+/// `date|time` keys of private `cd` events (for hiding adjacent private notes).
+Set<String> cdTimeKeys(Iterable<Event> events) => {
+  for (final e in events)
+    if (e.type == EventType.cd && e.time != null) '${e.date}|${e.time}',
+};
+
+/// True when [e] is a `note` tied by time to a `cd` event or mentioning `cd`.
+bool isPrivateCdNote(Event e, Set<String> cdTimes) {
+  if (e.type != EventType.note) return false;
+  if (e.time != null && cdTimes.contains('${e.date}|${e.time}')) return true;
+  final text = '${e.label ?? ''} ${e.note ?? ''}';
+  return _cdWordRe.hasMatch(text);
+}
