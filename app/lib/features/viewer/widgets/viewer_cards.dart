@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/common.dart';
+import '../../../core/clock.dart';
 import '../../../core/formatters.dart';
 import '../../../domain/viewer/period.dart';
 import '../../../domain/viewer/period_metrics.dart';
@@ -222,6 +223,149 @@ class MetricChips<T> extends StatelessWidget {
               ),
             ),
           ),
+      ],
+    );
+  }
+}
+
+/// Label, horizontal proportional bar, and right-aligned value text.
+class HorizontalBarRow extends StatelessWidget {
+  const HorizontalBarRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.max,
+    required this.color,
+    this.valueText,
+  });
+
+  final String label;
+  final double? value;
+  final double max;
+  final Color color;
+  final String? valueText;
+
+  @override
+  Widget build(BuildContext context) {
+    final safeMax = max <= 0 ? 1.0 : max;
+    return Row(
+      children: [
+        SizedBox(
+          width: 116,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: small(context, size: 12),
+          ),
+        ),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Container(
+              height: 8,
+              color: context.series.missing,
+              alignment: Alignment.centerLeft,
+              child: value == null || value! <= 0
+                  ? null
+                  : FractionallySizedBox(
+                      widthFactor: (value! / safeMax).clamp(0.03, 1.0),
+                      child: Container(color: color),
+                    ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 64,
+          child: Text(
+            valueText ?? rupees(value),
+            textAlign: TextAlign.right,
+            style: context.text.caption.copyWith(
+              color: value == null
+                  ? context.colors.textDim
+                  : context.colors.textSoft,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Dated list row shared across Money, Food, Work & study, and Notes.
+class PeriodListRow extends StatelessWidget {
+  const PeriodListRow({
+    super.key,
+    required this.date,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.trailingStrong = false,
+  });
+
+  final String date;
+  final String title;
+  final String? subtitle;
+  final String? trailing;
+  final bool trailingStrong;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 56,
+          child: Text(
+            dayShort(parseDate(date)!),
+            style: small(context, dim: true, size: 11),
+          ),
+        ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: context.text.caption.copyWith(color: c.text)),
+              if (subtitle != null && subtitle!.isNotEmpty)
+                Text(subtitle!, style: small(context, dim: true, size: 11)),
+            ],
+          ),
+        ),
+        if (trailing != null && trailing!.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          Text(
+            trailing!,
+            style: trailingStrong
+                ? context.text.caption.copyWith(
+                    color: c.textSoft,
+                    fontWeight: FontWeight.w600,
+                  )
+                : small(context, dim: true, size: 11),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Renders [children] separated by thin horizontal dividers.
+class DividedColumn extends StatelessWidget {
+  const DividedColumn({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final div = context.colors.divider;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0) Divider(height: 10, color: div),
+          children[i],
+        ],
       ],
     );
   }

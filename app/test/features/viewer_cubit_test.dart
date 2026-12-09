@@ -137,6 +137,7 @@ void main() {
 
       await cubit.stream.firstWhere((s) => s.loaded);
       expect(cubit.state.yearMonths, isNull);
+      expect(cubit.state.yearDetails, isNull);
       expect(cubit.historyCalcCount, 1);
 
       cubit.setKind(PeriodKind.year);
@@ -144,6 +145,7 @@ void main() {
       expect(cubit.state.period.start, '2026-01-01');
       final m2026 = cubit.state.yearMonths;
       expect(m2026, isNotNull);
+      expect(cubit.state.yearDetails, isNotNull);
       expect(m2026!.length, 12);
       expect(m2026[11]!.days.first, '2026-12-01');
       expect(m2026[11]!.cigTotal, 6);
@@ -153,6 +155,7 @@ void main() {
       expect(cubit.state.period.start, '2025-01-01');
       final m2025 = cubit.state.yearMonths;
       expect(m2025, isNotNull);
+      expect(cubit.state.yearDetails, isNotNull);
       expect(m2025!.length, 12);
       expect(m2025[10], isNull);
       expect(m2025[11]!.days.first, '2025-12-20');
@@ -172,6 +175,7 @@ void main() {
 
       cubit.setKind(PeriodKind.week);
       expect(cubit.state.yearMonths, isNull);
+      expect(cubit.state.yearDetails, isNull);
       expect(cubit.historyCalcCount, 2);
 
       await cubit.close();

@@ -98,7 +98,7 @@ void main() {
       expect(startLocation(720), '/overview');
     });
 
-    testWidgets('desktop 1280x900 opens Overview with 6 rail screens', (
+    testWidgets('desktop 1280x900 opens Overview with 9 rail screens', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1280, 900);
@@ -113,8 +113,11 @@ void main() {
         'Overview',
         'Smoking',
         'Sleep',
+        'Food',
         'Money',
         'Body',
+        'Work & study',
+        'Notes & energy',
         'Settings',
       ]) {
         expect(find.text(label), findsWidgets);
@@ -170,8 +173,11 @@ void main() {
           '/overview',
           '/smoking',
           '/sleep',
+          '/food',
           '/money',
           '/body',
+          '/work',
+          '/notes',
         ]) {
           await tester.tap(find.byKey(const Key('period-kind-week')));
           await h.settle(tester);
@@ -179,6 +185,7 @@ void main() {
           await h.settle(tester);
           await tester.tap(find.byKey(const Key('period-kind-year')));
           await h.settle(tester);
+          expect(tester.takeException(), isNull, reason: '$route phone');
           if (route == '/overview') {
             await tester.tap(find.text('Smoking').last);
           } else if (route == '/smoking') {
@@ -186,11 +193,23 @@ void main() {
             await h.settle(tester);
             await tester.tap(find.text('Sleep'));
           } else if (route == '/sleep') {
+            await tester.tap(find.text('More').last);
+            await h.settle(tester);
+            await tester.tap(find.text('Food'));
+          } else if (route == '/food') {
             await tester.tap(find.text('Money').last);
           } else if (route == '/money') {
             await tester.tap(find.text('More').last);
             await h.settle(tester);
             await tester.tap(find.text('Body'));
+          } else if (route == '/body') {
+            await tester.tap(find.text('More').last);
+            await h.settle(tester);
+            await tester.tap(find.text('Work & study'));
+          } else if (route == '/work') {
+            await tester.tap(find.text('More').last);
+            await h.settle(tester);
+            await tester.tap(find.text('Notes & energy'));
           }
           await h.settle(tester);
         }
@@ -211,8 +230,11 @@ void main() {
           'Overview',
           'Smoking',
           'Sleep',
+          'Food',
           'Money',
           'Body',
+          'Work & study',
+          'Notes & energy',
         ]) {
           await tester.tap(find.text(label).first);
           await h.settle(tester);
@@ -228,8 +250,12 @@ void main() {
   });
 
   testWidgets(
-    'Pure viewer shell: 6 screens and zero in-app write entry points',
+    'Pure viewer shell: 9 screens and zero in-app write entry points',
     (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
       final h = TestAppHarness.create(events: parseRows(synthetic));
       await h.pump(tester, '/day');
 
@@ -246,23 +272,28 @@ void main() {
         'Overview',
         'Smoking',
         'Sleep',
+        'Food',
         'Money',
         'Body',
+        'Work & study',
+        'Notes & energy',
       ]) {
         expect(find.text(t), findsWidgets);
       }
       expect(find.text('Today'), findsNothing);
-      expect(find.text('Study'), findsNothing);
 
       for (final t in [
         'Day',
         'Overview',
         'Smoking',
         'Sleep',
+        'Food',
         'Money',
         'Body',
+        'Work & study',
+        'Notes & energy',
       ]) {
-        await tester.tap(find.text(t).last);
+        await tester.tap(find.text(t).first);
         await h.settle(tester);
         noWrites();
         await tester.longPress(find.byType(ListView).first);

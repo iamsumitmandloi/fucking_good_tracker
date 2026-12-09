@@ -1,7 +1,17 @@
 # PROGRESS
 
 **Current branch:** `feat/firebase-web-mcp` (branched from `main`; `with_voice_loggin` preserves the voice + in-app logging implementation).
-**Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-08`).
+**Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-09`).
+
+## 2026-12-09: Viewer Plan C shipped (Food, Work & study, Notes & energy, Money Travel & Orders)
+- **Plan C domain derivations (`app/lib/domain/viewer/period_details.dart`, exported via `period_metrics.dart`):**
+  - Added `computeFoodBreakdown` (meals/snacks excluding `isProtein` gram entries, tea/coffee cups, late eating `>= 22:00` or `< 04:00`, `food.*` spend categories & cooked-by-others %, supplements), `computeTravelBreakdown` (`transport.ride` vs `transport.public`, `purpose` `'office'`/`'other'` with legacy label fallback), `computeOrders` (grouping `quick_commerce`/`food_delivery`/`online` by `orderRef` or `(date, time, merchant)`, excluding `transport`/`subscriptions`/`bills`/`learning_career`), `computeWorkBreakdown` (`study`, `job_action`, `screen_time` with `total`-row precedence, `work`), `computeNotesBreakdown` (filtering private `cd` events & `cd`-related notes, plus `energy`/`mood`), and `yearDetailsOfYear` cached in `ViewerCubit` (`ViewerState.yearDetails`).
+- **Plan C screens & navigation (`app/lib/features/viewer/`, `router.dart`, `more_screen.dart`, `app_icon.dart`):**
+  - Added [`FoodScreen`](app/lib/features/viewer/food/food_screen.dart) (`/food`), [`WorkStudyScreen`](app/lib/features/viewer/work/work_study_screen.dart) (`/work`), and [`NotesEnergyScreen`](app/lib/features/viewer/notes/notes_energy_screen.dart) (`/notes`), plus `Travel spend` and `Orders` cards inside [`MoneyViewScreen`](app/lib/features/viewer/money/money_view_screen.dart).
+  - Updated desktop rail (`9` screens across 3 groups + pinned `Settings`, responsive `LayoutBuilder` fallback for short windows) and mobile `MoreScreen` (`Sleep`, `Food`, `Body`, `Work & study`, `Notes & energy`, `Settings`); extracted shared `HorizontalBarRow`, `PeriodListRow`, and `DividedColumn` into `viewer_cards.dart` and added `flagColor` on `DailyBars`.
+- **Verified (`2026-12-09`):**
+  - `app/`: `dart format --output=none --set-exit-if-changed lib test` (`76 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`77 passed, 14 skipped` optional live backfill fixture tests).
+  - Still open (next): Projects + Work log MCP design & build, Reviews & Check-ins store + Plan D (`/reviews`), live nap/sleep data cleanups, and deploy (`firebase deploy --only hosting` held for owner).
 
 ## 2026-12-08: Worker commitments/purpose + Viewer Period Redesign Foundation shipped
 - **Plan 1 (`docs/superpowers/plans/2026-12-07-worker-commitments-trip-purpose.md`) — complete:**

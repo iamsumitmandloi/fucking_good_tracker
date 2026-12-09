@@ -27,7 +27,10 @@ enum AppIcons {
   mic,
   overview,
   sleep,
+  food,
   body,
+  work,
+  notes,
   more,
 }
 
@@ -328,9 +331,51 @@ List<Path> _paths(AppIcons icon) {
             radius: const Radius.circular(9),
           ),
       ];
+    case AppIcons.food:
+      return [
+        _line([7, 3, 7, 21]),
+        Path()
+          ..moveTo(5, 3)
+          ..lineTo(5, 8)
+          ..arcToPoint(
+            const Offset(9, 8),
+            radius: const Radius.circular(2),
+            clockwise: false,
+          )
+          ..lineTo(9, 3),
+        Path()
+          ..moveTo(17, 3)
+          ..cubicTo(15, 3, 14, 5, 14, 9)
+          ..cubicTo(14, 12, 15, 13, 17, 13)
+          ..lineTo(17, 21),
+      ];
     case AppIcons.body:
       return [
         _line([3, 12, 7, 12, 10, 5, 14, 19, 17, 12, 21, 12]),
+      ];
+    case AppIcons.work:
+      return [
+        _rrect(3, 7, 18, 13, 2),
+        Path()
+          ..moveTo(8, 7)
+          ..lineTo(8, 5)
+          ..arcToPoint(const Offset(10, 3), radius: const Radius.circular(2))
+          ..lineTo(14, 3)
+          ..arcToPoint(const Offset(16, 5), radius: const Radius.circular(2))
+          ..lineTo(16, 7),
+        _line([3, 13, 21, 13]),
+      ];
+    case AppIcons.notes:
+      return [
+        Path()
+          ..moveTo(5, 3)
+          ..lineTo(15, 3)
+          ..lineTo(19, 7)
+          ..lineTo(19, 21)
+          ..lineTo(5, 21)
+          ..close(),
+        _line([9, 11, 15, 11]),
+        _line([9, 15, 15, 15]),
       ];
     case AppIcons.more:
       return [

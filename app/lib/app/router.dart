@@ -8,11 +8,14 @@ import '../features/auth/sign_in_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/viewer/body/body_screen.dart';
 import '../features/viewer/day/day_screen.dart';
+import '../features/viewer/food/food_screen.dart';
 import '../features/viewer/money/money_view_screen.dart';
 import '../features/viewer/more/more_screen.dart';
+import '../features/viewer/notes/notes_energy_screen.dart';
 import '../features/viewer/overview/overview_screen.dart';
 import '../features/viewer/sleep/sleep_screen.dart';
 import '../features/viewer/smoking/smoking_screen.dart';
+import '../features/viewer/work/work_study_screen.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_icon.dart';
 
@@ -29,8 +32,15 @@ shellTabs() => [
   ('/overview', (AppIcons.overview, 'Overview'), (_) => const OverviewScreen()),
   ('/smoking', (AppIcons.cigarette, 'Smoking'), (_) => const SmokingScreen()),
   ('/sleep', (AppIcons.sleep, 'Sleep'), (_) => const SleepScreen()),
+  ('/food', (AppIcons.food, 'Food'), (_) => const FoodScreen()),
   ('/money', (AppIcons.money, 'Money'), (_) => const MoneyViewScreen()),
   ('/body', (AppIcons.body, 'Body'), (_) => const BodyScreen()),
+  ('/work', (AppIcons.work, 'Work & study'), (_) => const WorkStudyScreen()),
+  (
+    '/notes',
+    (AppIcons.notes, 'Notes & energy'),
+    (_) => const NotesEnergyScreen(),
+  ),
   ('/more', (AppIcons.more, 'More'), (_) => const MoreScreen()),
 ];
 
@@ -90,8 +100,8 @@ class AppShell extends StatelessWidget {
   final StatefulNavigationShell shell;
   final List<NavItem> items;
 
-  static const _railIndices = [0, 1, 2, 3, 4, 5];
-  static const _bottomIndices = [0, 1, 2, 4, 6];
+  static const _railIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+  static const _bottomIndices = [0, 1, 2, 5, 9];
 
   void _select(int branchIndex) => shell.goBranch(
     branchIndex,
@@ -121,7 +131,7 @@ class AppShell extends StatelessWidget {
             children: [
               _SideRail(
                 entries: [for (final idx in _railIndices) (idx, items[idx])],
-                groupSplitAt: 2,
+                groupSplits: const {2, 7},
                 currentBranch: shell.currentIndex,
                 onTap: _select,
                 onSettings: () => context.push('/settings'),
@@ -147,14 +157,14 @@ class AppShell extends StatelessWidget {
 class _SideRail extends StatelessWidget {
   const _SideRail({
     required this.entries,
-    required this.groupSplitAt,
+    required this.groupSplits,
     required this.currentBranch,
     required this.onTap,
     required this.onSettings,
   });
 
   final List<(int branch, NavItem item)> entries;
-  final int groupSplitAt;
+  final Set<int> groupSplits;
   final int currentBranch;
   final ValueChanged<int> onTap;
   final VoidCallback onSettings;
@@ -165,32 +175,51 @@ class _SideRail extends StatelessWidget {
     return Container(
       width: 200,
       color: c.surface,
-      padding: const EdgeInsets.fromLTRB(12, 24, 12, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Text('Starting Again', style: context.text.h2),
-          ),
-          const SizedBox(height: 16),
-          for (var i = 0; i < entries.length; i++) ...[
-            if (i == groupSplitAt) const SizedBox(height: 12),
-            _RailItem(
-              icon: entries[i].$2.$1,
-              label: entries[i].$2.$2,
-              selected: entries[i].$1 == currentBranch,
-              onTap: () => onTap(entries[i].$1),
-            ),
-          ],
-          const Spacer(),
-          _RailItem(
-            icon: AppIcons.settings,
-            label: 'Settings',
-            selected: false,
-            onTap: onSettings,
-          ),
-        ],
+      padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final itemsColumn = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < entries.length; i++) ...[
+                if (groupSplits.contains(i)) const SizedBox(height: 10),
+                _RailItem(
+                  icon: entries[i].$2.$1,
+                  label: entries[i].$2.$2,
+                  selected: entries[i].$1 == currentBranch,
+                  onTap: () => onTap(entries[i].$1),
+                ),
+              ],
+            ],
+          );
+          final compact = constraints.maxHeight < 535;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                child: Text('Starting Again', style: context.text.h2),
+              ),
+              const SizedBox(height: 12),
+              if (compact)
+                Expanded(child: SingleChildScrollView(child: itemsColumn))
+              else ...[
+                itemsColumn,
+                const Spacer(),
+              ],
+              const SizedBox(height: 4),
+              _RailItem(
+                icon: AppIcons.settings,
+                label: 'Settings',
+                selected: false,
+                onTap: onSettings,
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -214,7 +243,7 @@ class _RailItem extends StatelessWidget {
     final c = context.colors;
     final fg = selected ? c.accent : c.textMuted;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(bottom: 2),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
@@ -229,11 +258,15 @@ class _RailItem extends StatelessWidget {
             children: [
               AppIcon(icon, size: 18, color: fg),
               const SizedBox(width: 10),
-              Text(
-                label,
-                style: context.text.body.copyWith(
-                  color: fg,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.body.copyWith(
+                    color: fg,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
                 ),
               ),
             ],

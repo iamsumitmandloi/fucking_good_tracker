@@ -23,6 +23,7 @@ class ViewerState extends Equatable {
     this.chosen = const {},
     this.view,
     this.yearMonths,
+    this.yearDetails,
     this.firstDate,
     this.settings = const AppSettings(),
     this.refreshedAt,
@@ -48,6 +49,9 @@ class ViewerState extends Equatable {
   /// Non-null only when [kind] == [PeriodKind.year]; 12 slots Jan–Dec.
   final List<WeekMetrics?>? yearMonths;
 
+  /// Non-null only when [kind] == [PeriodKind.year]; Plan C monthly series.
+  final YearPlanCDetails? yearDetails;
+
   /// Earliest event date, or null when no events exist.
   final String? firstDate;
 
@@ -72,6 +76,8 @@ class ViewerState extends Equatable {
     PeriodView? view,
     List<WeekMetrics?>? yearMonths,
     bool clearYearMonths = false,
+    YearPlanCDetails? yearDetails,
+    bool clearYearDetails = false,
     String? firstDate,
     bool clearFirstDate = false,
     AppSettings? settings,
@@ -86,6 +92,7 @@ class ViewerState extends Equatable {
     chosen: chosen ?? this.chosen,
     view: view ?? this.view,
     yearMonths: clearYearMonths ? null : (yearMonths ?? this.yearMonths),
+    yearDetails: clearYearDetails ? null : (yearDetails ?? this.yearDetails),
     firstDate: clearFirstDate ? null : (firstDate ?? this.firstDate),
     settings: settings ?? this.settings,
     refreshedAt: refreshedAt ?? this.refreshedAt,
@@ -104,6 +111,7 @@ class ViewerState extends Equatable {
     chosen,
     view,
     yearMonths,
+    yearDetails,
     firstDate,
     settings,
     refreshedAt,
@@ -157,6 +165,7 @@ class ViewerCubit extends Cubit<ViewerState> {
   String? _yearFirstDate;
   int? _yearNumber;
   List<WeekMetrics?>? _yearMonthsCache;
+  YearPlanCDetails? _yearDetailsCache;
 
   @visibleForTesting
   int get historyCalcCount => _historyCalcCount;
@@ -186,10 +195,14 @@ class ViewerCubit extends Cubit<ViewerState> {
     return _historyMetrics;
   }
 
-  List<WeekMetrics?>? _ensureYearMonths(ViewerState s, String effectiveFirst) {
+  (List<WeekMetrics?>, YearPlanCDetails)? _ensureYearCaches(
+    ViewerState s,
+    String effectiveFirst,
+  ) {
     if (s.kind != PeriodKind.year) return null;
     final y = parseDate(s.period.start)!.year;
     if (_yearMonthsCache == null ||
+        _yearDetailsCache == null ||
         _yearNumber != y ||
         _yearToday != s.today ||
         _yearFirstDate != effectiveFirst ||
@@ -204,8 +217,14 @@ class ViewerCubit extends Cubit<ViewerState> {
         firstDate: effectiveFirst,
         today: s.today,
       );
+      _yearDetailsCache = yearDetailsOfYear(
+        s.events,
+        y,
+        firstDate: effectiveFirst,
+        today: s.today,
+      );
     }
-    return _yearMonthsCache;
+    return (_yearMonthsCache!, _yearDetailsCache!);
   }
 
   ViewerState _withView(ViewerState s) {
@@ -218,11 +237,13 @@ class ViewerCubit extends Cubit<ViewerState> {
       today: s.today,
       allHistory: history,
     );
-    final yearMonths = _ensureYearMonths(s, effectiveFirst);
+    final yearCaches = _ensureYearCaches(s, effectiveFirst);
     return s.copyWith(
       view: pv,
-      yearMonths: yearMonths,
-      clearYearMonths: yearMonths == null,
+      yearMonths: yearCaches?.$1,
+      clearYearMonths: yearCaches == null,
+      yearDetails: yearCaches?.$2,
+      clearYearDetails: yearCaches == null,
     );
   }
 

@@ -12,12 +12,16 @@ Event _ev(
   String? time,
   String? end,
   double? qty,
+  String? unit,
   double? amount,
   String? category,
   String? label,
   String? channel,
+  String? merchant,
   String? bucket,
+  String? orderRef,
   String? place,
+  String? purpose,
   String? note,
   String source = 'mcp',
 }) => Event(
@@ -27,12 +31,16 @@ Event _ev(
   time: time,
   endTime: end,
   qty: qty,
+  unit: unit,
   amountInr: amount,
   category: category,
   label: label,
   channel: channel,
+  merchant: merchant,
   bucket: bucket,
+  orderRef: orderRef,
   place: place,
+  purpose: purpose,
   note: note,
   source: source,
 );
@@ -355,6 +363,267 @@ void main() {
           today: '2026-12-07',
         );
         expect(periodInsightCards(events, v), isEmpty);
+      },
+    );
+  });
+
+  group('Plan C breakdowns: Food, Travel, Orders, Work, Notes', () {
+    test('computeFoodBreakdown skips protein gram rows and flags >= 22:00 / < 04:00', () {
+      final events = [
+        _ev('m1', '2026-12-01', EventType.meal, time: '09:00', label: 'Idli'),
+        _ev(
+          'p1',
+          '2026-12-01',
+          EventType.meal,
+          time: '09:30',
+          qty: 35,
+          unit: 'g',
+          label: 'Breakfast protein',
+        ),
+        _ev('s1', '2026-12-01', EventType.snack, time: '22:30', label: 'Roll'),
+        _ev(
+          'm2',
+          '2026-12-02',
+          EventType.meal,
+          time: '01:15',
+          label: 'Late meal',
+        ),
+        _ev('t1', '2026-12-01', EventType.tea, qty: 2),
+        _ev('cf1', '2026-12-02', EventType.coffee, qty: 1),
+        _ev('sup1', '2026-12-01', EventType.supplement, label: 'D3'),
+        _ev(
+          'sp1',
+          '2026-12-01',
+          EventType.spend,
+          amount: 300,
+          category: 'food.delivery_meal',
+        ),
+        _ev(
+          'sp2',
+          '2026-12-02',
+          EventType.spend,
+          amount: 100,
+          category: 'food.groceries',
+        ),
+      ];
+      final food = computeFoodBreakdown(events, [
+        '2026-12-01',
+        '2026-12-02',
+        '2026-12-03',
+      ]);
+      expect(food.mealsTotal, 2);
+      expect(food.snacksTotal, 1);
+      expect(food.teaTotal, 2);
+      expect(food.coffeeTotal, 1);
+      expect(food.mealsPerDay, closeTo(1.5, 1e-9));
+      expect(food.cupsPerDay, closeTo(1.5, 1e-9));
+      expect(food.lateIndices, {0, 1});
+      expect(food.lateDays.length, 2);
+      expect(food.spendTotal, 400);
+      expect(food.cookedByOthersPct, 75);
+      expect(food.supplementDays, 1);
+      expect(food.dailyMealsSnacks[2], isNull);
+    });
+
+    test(
+      'computeTravelBreakdown separates ride/public and tagged/guessed purpose',
+      () {
+        final events = [
+          _ev(
+            'tr1',
+            '2026-12-01',
+            EventType.spend,
+            amount: 300,
+            category: 'transport.ride',
+            purpose: 'office',
+            label: 'Rapido',
+          ),
+          _ev(
+            'tr2',
+            '2026-12-01',
+            EventType.spend,
+            amount: 50,
+            category: 'transport.public',
+            purpose: 'office',
+            label: 'Metro',
+          ),
+          _ev(
+            'tr3',
+            '2026-12-02',
+            EventType.spend,
+            amount: 150,
+            category: 'transport.ride',
+            label: 'Evening auto to friend place',
+          ),
+        ];
+        final t = computeTravelBreakdown(events, ['2026-12-01', '2026-12-02']);
+        expect(t.tripCount, 3);
+        expect(t.total, 500);
+        expect(t.rideTotal, 450);
+        expect(t.publicTotal, 50);
+        expect(t.rideAvg, 225);
+        expect(t.publicAvg, 50);
+        expect(t.officeTotal, 350);
+        expect(t.otherTotal, 150);
+        expect(t.guessedCount, 1);
+      },
+    );
+
+    test('computeOrders groups by orderRef, falls back to date|time|merchant, excludes transport/bills/subs/learning', () {
+      final events = [
+        _ev(
+          'o1a',
+          '2026-12-06',
+          EventType.spend,
+          time: '15:57',
+          amount: 240,
+          category: 'tobacco',
+          channel: 'quick_commerce',
+          merchant: 'Zepto',
+          orderRef: 'Z-1206',
+        ),
+        _ev(
+          'o1b',
+          '2026-12-06',
+          EventType.spend,
+          time: '15:57',
+          amount: 13,
+          category: 'fees_tips.delivery_handling',
+          channel: 'quick_commerce',
+          merchant: 'Zepto',
+          orderRef: 'Z-1206',
+        ),
+        _ev(
+          'o2',
+          '2026-12-05',
+          EventType.spend,
+          time: '20:05',
+          amount: 127,
+          category: 'food.delivery_meal',
+          channel: 'food_delivery',
+          merchant: 'Faasos',
+        ),
+        _ev(
+          'skip-ride',
+          '2026-12-06',
+          EventType.spend,
+          time: '09:00',
+          amount: 300,
+          category: 'transport.ride',
+          channel: 'online',
+          merchant: 'Uber',
+        ),
+        _ev(
+          'skip-sub',
+          '2026-12-06',
+          EventType.spend,
+          amount: 1999,
+          category: 'subscriptions',
+          channel: 'online',
+          merchant: 'Anthropic',
+        ),
+        _ev(
+          'skip-bill',
+          '2026-12-06',
+          EventType.spend,
+          amount: 800,
+          category: 'bills.phone',
+          channel: 'online',
+          merchant: 'Airtel',
+        ),
+        _ev(
+          'skip-learn',
+          '2026-12-06',
+          EventType.spend,
+          amount: 2348,
+          category: 'learning_career',
+          channel: 'online',
+          merchant: 'Google Play',
+        ),
+      ];
+      final orders = computeOrders(events, ['2026-12-05', '2026-12-06']);
+      expect(orders.length, 2);
+      expect(orders.first.merchant, 'Zepto');
+      expect(orders.first.total, 253);
+      expect(orders.first.items.length, 2);
+      expect(orders.last.merchant, 'Faasos');
+    });
+
+    test('computeWorkBreakdown keeps unreported study minutes null and avoids double-counting total screen_time', () {
+      final events = [
+        _ev('st1', '2026-12-04', EventType.study, label: 'Interview prep'),
+        _ev(
+          'jb1',
+          '2026-12-04',
+          EventType.jobAction,
+          label: 'interview',
+          note: 'Acme',
+        ),
+        _ev('wk1', '2026-12-04', EventType.work, label: 'Fixed search UI'),
+        _ev(
+          'sc1',
+          '2026-12-04',
+          EventType.screenTime,
+          qty: 40,
+          label: 'instagram',
+        ),
+        _ev(
+          'sc2',
+          '2026-12-04',
+          EventType.screenTime,
+          qty: 180,
+          label: 'total',
+        ),
+      ];
+      final w = computeWorkBreakdown(events, ['2026-12-04']);
+      expect(w.studySessions.length, 1);
+      expect(w.studyMinutesTotal, isNull);
+      expect(w.jobActions.length, 1);
+      expect(w.workNotes.length, 1);
+      expect(w.screenTimeAvgMin, 180);
+
+      final withMin = computeWorkBreakdown(
+        [_ev('st2', '2026-12-04', EventType.study, qty: 45, label: 'BLoC')],
+        ['2026-12-04'],
+      );
+      expect(withMin.studyMinutesTotal, 45);
+    });
+
+    test(
+      'computeNotesBreakdown filters private cd entries and cd-adjacent notes',
+      () {
+        final events = [
+          _ev('cd1', '2026-12-01', EventType.cd, time: '23:10', qty: 1),
+          _ev(
+            'n-same',
+            '2026-12-01',
+            EventType.note,
+            time: '23:10',
+            label: 'Same time note',
+          ),
+          _ev(
+            'n-word',
+            '2026-12-01',
+            EventType.note,
+            time: '12:00',
+            label: 'Talked about cd',
+          ),
+          _ev(
+            'n-ok',
+            '2026-12-01',
+            EventType.note,
+            time: '15:00',
+            label: 'Bought charger',
+          ),
+          _ev('en1', '2026-12-01', EventType.energy, label: 'Low energy'),
+          _ev('md1', '2026-12-01', EventType.mood, qty: 7, label: 'Steady'),
+        ];
+        final n = computeNotesBreakdown(events, ['2026-12-01']);
+        expect(n.notes.map((e) => e.text), ['Bought charger']);
+        expect(n.noteDays, 1);
+        expect(n.energyEntries.length, 1);
+        expect(n.moodEntries.length, 1);
+        expect(n.moodAvg, 7);
       },
     );
   });

@@ -103,6 +103,10 @@ class MoneyViewScreen extends StatelessWidget {
           right: _channelsCard(context, money),
         ),
         ResponsiveSplit(
+          left: _travelCard(context, s, v),
+          right: _ordersCard(context, v.orders),
+        ),
+        ResponsiveSplit(
           left: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -227,9 +231,9 @@ class MoneyViewScreen extends StatelessWidget {
             const NotLogged('Nothing logged in this period.')
           else
             for (final e in entries) ...[
-              _HorizontalBarRow(
+              HorizontalBarRow(
                 label: _channelNames[e.key] ?? SpendCat.name(e.key),
-                amount: e.value,
+                value: e.value,
                 max: max,
                 color: e.key == 'shop'
                     ? context.series.food
@@ -352,9 +356,9 @@ class MoneyViewScreen extends StatelessWidget {
           const CardHead('Cost per place', note: 'housing and bills'),
           const SizedBox(height: 8),
           for (final key in const ['thane_room', 'dewas_home']) ...[
-            _HorizontalBarRow(
+            HorizontalBarRow(
               label: _placeNames[key]!,
-              amount: money.byPlace[key],
+              value: money.byPlace[key],
               max: max,
               color: context.series.bus,
             ),
@@ -411,6 +415,181 @@ class MoneyViewScreen extends StatelessWidget {
     );
   }
 
+  Widget _travelCard(BuildContext context, ViewerState s, PeriodView v) {
+    final travel = v.travel;
+    final total = travel.total;
+    final splitMax = math.max(
+      1.0,
+      [
+        travel.rideTotal ?? 0,
+        travel.publicTotal ?? 0,
+        travel.officeTotal ?? 0,
+        travel.otherTotal ?? 0,
+      ].reduce(math.max),
+    );
+
+    final Widget chart;
+    if (v.period.kind == PeriodKind.year) {
+      chart = MonthBars(
+        values: s.yearDetails?.travelTotals ?? List<double?>.filled(12, null),
+        color: context.series.bus,
+        format: rupeesCompact,
+      );
+    } else {
+      final days = v.period.kind == PeriodKind.week
+          ? v.period.days
+          : travel.days;
+      final byDay = <String, double?>{
+        for (var i = 0; i < travel.days.length; i++)
+          travel.days[i]: travel.dailyTotals[i],
+      };
+      chart = DailyBars(
+        days: days,
+        values: [for (final d in days) byDay[d]],
+        color: context.series.bus,
+        format: rupeesCompact,
+      );
+    }
+
+    return VCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CardHead(
+            'Travel spend',
+            note: travel.tripCount == 0
+                ? null
+                : '${travel.tripCount} ${travel.tripCount == 1 ? 'trip' : 'trips'} · ${rupees(travel.perDayAvg)}/day',
+          ),
+          const SizedBox(height: 6),
+          if (total == null)
+            const NotLogged('No travel spend in this period.')
+          else ...[
+            Text(rupees(total), style: context.text.statM),
+            const SizedBox(height: 8),
+            chart,
+            const SizedBox(height: 12),
+            HorizontalBarRow(
+              label: 'Ride apps, autos',
+              value: travel.rideTotal,
+              max: splitMax,
+              color: context.series.bus,
+            ),
+            const SizedBox(height: 8),
+            HorizontalBarRow(
+              label: 'Bus, metro, train',
+              value: travel.publicTotal,
+              max: splitMax,
+              color: context.series.bus,
+            ),
+            const SizedBox(height: 8),
+            HorizontalBarRow(
+              label: 'To or from office',
+              value: travel.officeTotal,
+              max: splitMax,
+              color: context.colors.textSoft,
+            ),
+            const SizedBox(height: 8),
+            HorizontalBarRow(
+              label: 'Other trips',
+              value: travel.otherTotal,
+              max: splitMax,
+              color: context.colors.textSoft,
+            ),
+            if (travel.rideAvg != null ||
+                travel.publicAvg != null ||
+                travel.guessedCount > 0) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.only(top: 8),
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(color: context.colors.divider),
+                  ),
+                ),
+                child: Sentence(
+                  travel.rideAvg != null && travel.publicAvg != null
+                      ? 'A ride averages ${rupees(travel.rideAvg)}; bus or metro ${rupees(travel.publicAvg)}.'
+                      : (travel.rideAvg != null
+                            ? 'Rides average ${rupees(travel.rideAvg)} a trip.'
+                            : 'Bus or metro averages ${rupees(travel.publicAvg)} a trip.'),
+                  travel.guessedCount > 0
+                      ? 'Older untagged trips are guessed from label.'
+                      : '',
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _ordersCard(BuildContext context, List<SpendOrder> orders) {
+    final shown = orders.take(10).toList();
+    return VCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CardHead(
+            'Orders',
+            note: orders.isEmpty
+                ? null
+                : '${orders.length} ${orders.length == 1 ? 'order' : 'orders'} · baskets on one line',
+          ),
+          const SizedBox(height: 8),
+          if (shown.isEmpty)
+            const NotLogged('No orders in this period.')
+          else ...[
+            DividedColumn(
+              children: [
+                for (final o in shown)
+                  PeriodListRow(
+                    date: o.date,
+                    title: o.time == null
+                        ? o.merchant
+                        : '${o.merchant} · ${o.time}',
+                    subtitle: _orderSummary(o),
+                    trailing: rupees(o.total),
+                    trailingStrong: true,
+                  ),
+              ],
+            ),
+            if (orders.length > shown.length)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '+ ${orders.length - shown.length} more',
+                  style: small(context, dim: true),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _orderSummary(SpendOrder o) {
+    if (o.items.length == 1) {
+      final it = o.items.first;
+      return it.category == 'mixed' && it.label.isNotEmpty
+          ? it.label
+          : _shortOrderCat(it.category);
+    }
+    return o.items
+        .map((it) => '${_shortOrderCat(it.category)} ${rupees(it.amount)}')
+        .join(' · ');
+  }
+
+  String _shortOrderCat(String cat) {
+    return switch (cat) {
+      'tobacco' => 'tobacco',
+      'alcohol' => 'alcohol',
+      'mixed' => 'items not split',
+      _ => cat.split('.').last.replaceAll('_', ' '),
+    };
+  }
+
   Widget _topSentence(CategoryTotal top, double total) {
     final pct = (top.amount / total * 100).round();
     final verb = top.name.endsWith('s') ? 'are' : 'is';
@@ -423,65 +602,5 @@ class MoneyViewScreen extends StatelessWidget {
       if (top.category == 'mixed') 'Some older baskets were not split by item.',
     ];
     return Sentence('${top.name} $verb $pct% of it.', parts.join(' '));
-  }
-}
-
-class _HorizontalBarRow extends StatelessWidget {
-  const _HorizontalBarRow({
-    required this.label,
-    required this.amount,
-    required this.max,
-    required this.color,
-  });
-
-  final String label;
-  final double? amount;
-  final double max;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 116,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: small(context, size: 12),
-          ),
-        ),
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: Container(
-              height: 8,
-              color: context.series.missing,
-              alignment: Alignment.centerLeft,
-              child: amount == null
-                  ? null
-                  : FractionallySizedBox(
-                      widthFactor: (amount! / max).clamp(0.03, 1.0),
-                      child: Container(color: color),
-                    ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 60,
-          child: Text(
-            rupees(amount),
-            textAlign: TextAlign.right,
-            style: context.text.caption.copyWith(
-              color: amount == null
-                  ? context.colors.textDim
-                  : context.colors.textSoft,
-            ),
-          ),
-        ),
-      ],
-    );
   }
 }

@@ -11,7 +11,10 @@ import 'insights.dart';
 import 'metrics.dart';
 import 'nights.dart';
 import 'period.dart';
+import 'period_details.dart';
 import 'viewer_events.dart';
+
+export 'period_details.dart';
 
 class UsualRange extends Equatable {
   const UsualRange(this.low, this.high);
@@ -509,6 +512,11 @@ class PeriodView extends Equatable {
     required this.patterns,
     required this.naps,
     required this.sleepIssues,
+    this.food = const FoodPeriodBreakdown(),
+    this.travel = const TravelPeriodBreakdown(),
+    this.orders = const [],
+    this.work = const WorkPeriodBreakdown(),
+    this.notes = const NotesPeriodBreakdown(),
     this.usualCigs,
     this.usualSleep,
     this.usualBurn,
@@ -527,6 +535,11 @@ class PeriodView extends Equatable {
   final List<PatternComparison> patterns;
   final List<NapEntry> naps;
   final List<SleepAuditIssue> sleepIssues;
+  final FoodPeriodBreakdown food;
+  final TravelPeriodBreakdown travel;
+  final List<SpendOrder> orders;
+  final WorkPeriodBreakdown work;
+  final NotesPeriodBreakdown notes;
   final UsualRange? usualCigs;
   final UsualRange? usualSleep;
   final UsualRange? usualBurn;
@@ -546,6 +559,11 @@ class PeriodView extends Equatable {
     patterns,
     naps,
     sleepIssues,
+    food,
+    travel,
+    orders,
+    work,
+    notes,
     usualCigs,
     usualSleep,
     usualBurn,
@@ -596,6 +614,7 @@ PeriodView periodView(
   final allMetrics =
       allHistory ??
       allHistoryMetrics(events, firstDate: firstDate, today: today);
+  final indexed = byDate(events);
 
   return PeriodView(
     period: p,
@@ -610,6 +629,11 @@ PeriodView periodView(
     patterns: smokingPatterns(events, patternDays),
     naps: napsIn(events, tracked),
     sleepIssues: detectSleepIssues(events, tracked),
+    food: computeFoodBreakdown(events, tracked, indexed: indexed),
+    travel: computeTravelBreakdown(events, tracked, indexed: indexed),
+    orders: computeOrders(events, tracked),
+    work: computeWorkBreakdown(events, tracked, indexed: indexed),
+    notes: computeNotesBreakdown(events, tracked, indexed: indexed),
     usualCigs: allMetrics == null ? null : usualRange(allMetrics.cigs),
     usualSleep: allMetrics == null ? null : usualRange(allMetrics.sleep),
     usualBurn: allMetrics == null ? null : usualRange(allMetrics.dayToDay),

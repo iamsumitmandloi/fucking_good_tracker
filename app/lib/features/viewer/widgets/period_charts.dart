@@ -39,6 +39,7 @@ class DailyBars extends StatelessWidget {
     this.labels,
     this.partial,
     this.flaggedIndices = const {},
+    this.flagColor,
     this.height = 148,
   });
 
@@ -52,6 +53,7 @@ class DailyBars extends StatelessWidget {
   final List<String>? labels;
   final List<bool>? partial;
   final Set<int> flaggedIndices;
+  final Color? flagColor;
   final double height;
 
   @override
@@ -73,6 +75,7 @@ class DailyBars extends StatelessWidget {
       format: format ?? trimNum,
       partial: partial,
       flaggedIndices: flaggedIndices,
+      flagColor: flagColor,
       height: height,
       showTopValues: days.length <= 14,
       showEveryNthLabel: days.length > 16 ? 5 : 1,
@@ -136,6 +139,7 @@ class _ColumnChart extends StatelessWidget {
     required this.format,
     this.partial,
     this.flaggedIndices = const {},
+    this.flagColor,
     required this.height,
     required this.showTopValues,
     required this.showEveryNthLabel,
@@ -153,6 +157,7 @@ class _ColumnChart extends StatelessWidget {
   final String Function(double) format;
   final List<bool>? partial;
   final Set<int> flaggedIndices;
+  final Color? flagColor;
   final double height;
   final bool showTopValues;
   final int showEveryNthLabel;
@@ -219,7 +224,7 @@ class _ColumnChart extends StatelessWidget {
                     topPad: topPad,
                     axisH: axisH,
                     color: flaggedIndices.contains(i)
-                        ? c.warn
+                        ? (flagColor ?? c.warn)
                         : (partial != null && partial![i]
                               ? color.withValues(alpha: 0.52)
                               : color),

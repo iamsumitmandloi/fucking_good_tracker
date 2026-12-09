@@ -12,7 +12,10 @@ class MoreScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     const items = [
       (AppIcons.sleep, 'Sleep', '/sleep'),
+      (AppIcons.food, 'Food', '/food'),
       (AppIcons.body, 'Body', '/body'),
+      (AppIcons.work, 'Work & study', '/work'),
+      (AppIcons.notes, 'Notes & energy', '/notes'),
       (AppIcons.settings, 'Settings', '/settings'),
     ];
     return ViewerPage(

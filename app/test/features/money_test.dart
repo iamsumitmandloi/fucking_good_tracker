@@ -197,4 +197,83 @@ void main() {
       await h.dispose(tester);
     },
   );
+
+  testWidgets('Money shows Travel spend (purpose) and grouped Orders', (
+    tester,
+  ) async {
+    final h = TestAppHarness.create(
+      clock: FixedClock.ist(2026, 12, 7, 23),
+      events: const [
+        Event(
+          id: 'tr1',
+          date: '2026-12-07',
+          time: '09:15',
+          type: EventType.spend,
+          amountInr: 340,
+          category: 'transport.ride',
+          channel: 'ride_app',
+          purpose: 'office',
+          bucket: 'flex',
+          label: 'Rapido to office',
+        ),
+        Event(
+          id: 'tr2',
+          date: '2026-12-07',
+          time: '19:00',
+          type: EventType.spend,
+          amountInr: 50,
+          category: 'transport.public',
+          purpose: 'other',
+          bucket: 'flex',
+          label: 'Metro',
+        ),
+        Event(
+          id: 'z1',
+          date: '2026-12-07',
+          time: '15:57',
+          type: EventType.spend,
+          amountInr: 240,
+          category: 'tobacco',
+          channel: 'quick_commerce',
+          merchant: 'Zepto',
+          orderRef: 'Z-1207',
+          bucket: 'flex',
+        ),
+        Event(
+          id: 'z2',
+          date: '2026-12-07',
+          time: '15:57',
+          type: EventType.spend,
+          amountInr: 90,
+          category: 'food.snacks_drinks',
+          channel: 'quick_commerce',
+          merchant: 'Zepto',
+          orderRef: 'Z-1207',
+          bucket: 'flex',
+        ),
+      ],
+    );
+    await h.pump(tester, '/money');
+
+    await tester.scrollUntilVisible(
+      find.text('Travel spend'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Travel spend'), findsOneWidget);
+    expect(find.text('To or from office'), findsOneWidget);
+    expect(find.text('₹390'), findsWidgets);
+
+    await tester.scrollUntilVisible(
+      find.text('Orders'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Orders'), findsOneWidget);
+    expect(find.text('Zepto · 15:57'), findsOneWidget);
+    expect(find.text('tobacco ₹240 · snacks drinks ₹90'), findsOneWidget);
+    expect(find.text('₹330'), findsWidgets);
+
+    await h.dispose(tester);
+  });
 }
