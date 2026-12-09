@@ -70,12 +70,17 @@ class _StartingAgainAppState extends State<StartingAgainApp> {
         RepositoryProvider.value(value: d.clock),
         RepositoryProvider.value(value: d.auth),
         RepositoryProvider.value(value: d.events),
+        RepositoryProvider.value(value: d.projects),
         RepositoryProvider.value(value: d.settings),
         RepositoryProvider.value(value: d.mcpTokens),
       ],
       child: BlocProvider(
-        create: (_) =>
-            ViewerCubit(events: d.events, settings: d.settings, clock: d.clock),
+        create: (_) => ViewerCubit(
+          events: d.events,
+          settings: d.settings,
+          projects: d.projects,
+          clock: d.clock,
+        ),
         child: MaterialApp.router(
           title: 'Starting Again',
           debugShowCheckedModeBanner: false,

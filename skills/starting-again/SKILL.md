@@ -7,7 +7,7 @@ description: >-
 
 # Starting Again — Agent Skill
 
-You turn natural conversation or voice transcripts into structured events in Starting Again using its MCP tools (`log_events`, `fix_event`, `get_brief`, `set_commitment`).
+You turn natural conversation or voice transcripts into structured events in Starting Again using its MCP tools (`log_events`, `fix_event`, `get_brief`, `set_commitment`, `upsert_project`, `get_projects`, `get_work_summary`).
 
 ## Honesty & Schema Rules (Mandatory)
 1. **Using and paying are separate events:**
@@ -39,10 +39,14 @@ You turn natural conversation or voice transcripts into structured events in Sta
    - `job_action`: `label` = `applied` / `called` / `interview` / `followup` / `offer`, `note` = company.
 13. **Commitments (`set_commitment`):**
    - Zero, one, or many standing commitments at once, each staying active until removed. Adding one never replaces another. Remove one (`remove: true`) only when the owner says it has become a habit. Daily check-ins do not ask about commitments.
-14. **Token efficiency:**
+14. **Projects & daily work logs (`upsert_project`, `get_projects`, `get_work_summary`):**
+   - **Completed work** goes into `events` (`type: "work"`, `date`, `time` if known, `label` = project slug id e.g. `nse_app`, `category` in `feature|bugfix|refactor|review|deploy|meeting|research|ops|other`, `note` = concise summary). Multiple work events per day are encouraged as tasks finish.
+   - **Ongoing state ("currently working on X")** updates `users/{uid}/projects/{projectId}` via `upsert_project` (`name`, `kind`: `office` | `personal`, `status`: `active` | `paused` | `shipped`, `current_work`, `next_step`, `blockers`, `links`). Never log unstarted plans as completed `work` events.
+   - **One-time history import (`import_known_work`):** when asked to log remembered projects/past work, check `get_projects` + `get_work_summary` first, preview projects + approximate past work rows (`approx: true` when dates are rough), and save after confirmation.
+15. **Token efficiency:**
    - Always send a unique `request_id` in `log_events` so retries never duplicate.
    - Preview proposed entries in 1 short line each before saving from a messy chat.
-   - Use `get_brief` for summaries and reviews — never request raw dumps. `get_brief` returns a `daily` row per day (cigs, spend, one-off, steps, weight, sleep, study, screen time, cd) and up to 31 days, enough for a monthly review.
+   - Use `get_brief` (up to 31 days) and `get_work_summary` (up to 365 days) for summaries and reviews — never request raw dumps.
 
 ## Allowed Event Types
 `sleep`, `nap`, `wake`, `weight`, `cigarette`, `tea`, `coffee`, `drink`, `water_ml`, `meal`, `snack`, `supplement`, `bus_board`, `bus_arrive`, `commute`, `exercise`, `steps`, `work`, `study`, `spend`, `transfer`, `energy`, `mood`, `activity`, `note`, `cd`, `screen_time`, `job_action`, `void`

@@ -7,8 +7,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/clock.dart';
 import '../../core/streams.dart';
 import '../../data/repo/events_repository.dart';
+import '../../data/repo/projects_repository.dart';
 import '../../data/repo/settings_repository.dart';
 import '../../domain/event.dart';
+import '../../domain/project.dart';
 import '../../domain/viewer/metrics.dart' show WeekMetrics;
 import '../../domain/viewer/period.dart';
 import '../../domain/viewer/period_metrics.dart';
@@ -18,6 +20,7 @@ class ViewerState extends Equatable {
   const ViewerState({
     this.loaded = false,
     this.events = const [],
+    this.projects = const [],
     this.today = '',
     this.kind = PeriodKind.week,
     this.chosen = const {},
@@ -35,6 +38,9 @@ class ViewerState extends Equatable {
 
   /// [viewerEvents] of everything loaded, oldest first.
   final List<Event> events;
+
+  /// Live project records from `users/{uid}/projects`, sorted active-first.
+  final List<Project> projects;
 
   /// IST date.
   final String today;
@@ -70,6 +76,7 @@ class ViewerState extends Equatable {
   ViewerState copyWith({
     bool? loaded,
     List<Event>? events,
+    List<Project>? projects,
     String? today,
     PeriodKind? kind,
     Map<PeriodKind, Period?>? chosen,
@@ -87,6 +94,7 @@ class ViewerState extends Equatable {
   }) => ViewerState(
     loaded: loaded ?? this.loaded,
     events: events ?? this.events,
+    projects: projects ?? this.projects,
     today: today ?? this.today,
     kind: kind ?? this.kind,
     chosen: chosen ?? this.chosen,
@@ -106,6 +114,7 @@ class ViewerState extends Equatable {
   List<Object?> get props => [
     loaded,
     events,
+    projects,
     today,
     kind,
     chosen,
@@ -124,6 +133,7 @@ class ViewerCubit extends Cubit<ViewerState> {
   ViewerCubit({
     required EventsRepository events,
     required SettingsRepository settings,
+    ProjectsRepository? projects,
     required this.clock,
   }) : super(const ViewerState()) {
     _sub =
@@ -131,14 +141,18 @@ class ViewerCubit extends Cubit<ViewerState> {
           events.watchAll(),
           settings.watch(),
           events.watchRefreshedAt(),
+          projects?.watchAll() ?? Stream.value(const <Project>[]),
         ]).listen((v) {
           final all = viewerEvents(v[0]! as List<Event>);
+          final projectList = List<Project>.from(v[3]! as List<Project>)
+            ..sort(compareProjects);
           final today = clock.todayIst();
           final dates = {for (final e in all) e.date}.toList()..sort();
           final firstDate = dates.isEmpty ? null : dates.first;
           final next = ViewerState(
             loaded: true,
             events: all,
+            projects: projectList,
             today: today,
             kind: state.kind,
             chosen: state.chosen,

@@ -394,6 +394,13 @@ String _name(Event e) {
       final kind = (l == null || l.isEmpty) ? 'Job action' : _cap(l);
       final who = e.note?.trim();
       return (who == null || who.isEmpty) ? kind : '$kind · $who';
+    case EventType.work:
+      final proj = l?.trim();
+      final what = e.note?.trim();
+      if (proj != null && proj.isNotEmpty) {
+        return (what != null && what.isNotEmpty) ? '$proj · $what' : proj;
+      }
+      return (what != null && what.isNotEmpty) ? what : 'Work';
     case EventType.commute:
       final mode = (l == null || l.isEmpty)
           ? 'Commute'

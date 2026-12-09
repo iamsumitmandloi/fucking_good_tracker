@@ -589,6 +589,68 @@ void main() {
       expect(withMin.studyMinutesTotal, 45);
     });
 
+    test('computeWorkBreakdown groups structured work logs by project and keeps legacy work summaries intact', () {
+      final events = [
+        _ev(
+          'wk-legacy',
+          '2026-12-04',
+          EventType.work,
+          label: 'Shipped Plan C views',
+        ),
+        _ev(
+          'wk-1',
+          '2026-12-05',
+          EventType.work,
+          time: '11:00',
+          label: 'starting_again',
+          category: 'feature',
+          note: 'Added structured work log',
+          source: 'mcp_vscode',
+        ),
+        _ev(
+          'wk-2',
+          '2026-12-05',
+          EventType.work,
+          time: '16:30',
+          label: 'starting_again',
+          category: 'deploy',
+          note: 'Deployed worker and rules',
+          source: 'mcp_claude',
+        ),
+        _ev(
+          'wk-3',
+          '2026-12-05',
+          EventType.work,
+          time: '18:00',
+          label: 'payments_api',
+          category: 'bugfix',
+          note: 'Fixed webhook retry idempotency',
+          source: 'mcp_vscode',
+        ),
+      ];
+
+      final w = computeWorkBreakdown(events, ['2026-12-04', '2026-12-05']);
+      expect(w.workByProject, {
+        'starting_again': 2,
+        'payments_api': 1,
+        'general': 1,
+      });
+      expect(w.workNotes.first.summary, 'Fixed webhook retry idempotency');
+      expect(w.workNotes.first.project, 'payments_api');
+      expect(w.workNotes.first.category, 'bugfix');
+      expect(w.workNotes.first.source, 'mcp_vscode');
+      expect(w.workNotes.last.summary, 'Shipped Plan C views');
+      expect(w.workNotes.last.project, isNull);
+
+      final day = dayView(events, '2026-12-05');
+      final workRows = day.entries.map((x) => x.text).toList();
+      expect(workRows, contains('starting_again · Added structured work log'));
+      expect(
+        workRows,
+        contains('payments_api · Fixed webhook retry idempotency'),
+      );
+    });
+
     test(
       'computeNotesBreakdown filters private cd entries and cd-adjacent notes',
       () {

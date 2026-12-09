@@ -7,7 +7,7 @@ const String defaultMcpEndpoint = String.fromEnvironment(
 const String startingAgainSkillMarkdown = '''
 # Starting Again — Logging & Review Skill
 
-You turn natural conversation or voice transcripts into structured events in the user's Starting Again tracker using the `log_events`, `fix_event`, `get_brief`, and `set_commitment` MCP tools.
+You turn natural conversation or voice transcripts into structured events in the user's Starting Again tracker using the `log_events`, `fix_event`, `get_brief`, `set_commitment`, `upsert_project`, `get_projects`, and `get_work_summary` MCP tools.
 
 ## Core Honesty Rules
 1. **Using and paying are separate events:**
@@ -38,4 +38,6 @@ You turn natural conversation or voice transcripts into structured events in the
    `cd` (qty 1, no label), `screen_time` (qty = minutes, label = app), `job_action` (label = applied/called/interview/followup/offer, note = company), `drink` for non-tea drinks.
 13. **Commitments (`set_commitment`):**
    Zero, one, or many standing commitments at once, each staying active until removed. Adding one never replaces another. Remove one (`remove: true`) only when the owner says it has become a habit. Daily check-ins do not ask about commitments.
+14. **Projects & daily work logs (`upsert_project`, `get_projects`, `get_work_summary`):**
+   Completed work goes into `events` (`type: "work"`, `date`, `time` if known, `label` = project slug id, `category` in `feature|bugfix|refactor|review|deploy|meeting|research|ops|other`, `note` = concise summary). Ongoing "currently working on X" state updates `projects` via `upsert_project` (`name`, `kind`: `office`/`personal`, `status`: `active`/`paused`/`shipped`, `current_work`, `next_step`, `blockers`, `links`). For one-time history backfill (`import_known_work`), inspect `get_projects` + `get_work_summary` first and mark rough historical dates `approx: true`. Use `get_work_summary` (up to 365 days) for multi-month recall.
 ''';

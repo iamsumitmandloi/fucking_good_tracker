@@ -4,6 +4,7 @@ import type {
   FirestoreClient,
   FirestoreCommitmentDoc,
   FirestoreEventDoc,
+  FirestoreProjectDoc,
 } from './firestore.ts';
 import { handleMcpRpc, type TrackerBackend } from './mcp.ts';
 import { buildBrief } from './stats.ts';
@@ -18,6 +19,7 @@ import {
 class MemoryBackend implements TrackerBackend {
   events = new Map<string, FirestoreEventDoc[]>();
   commitments = new Map<string, FirestoreCommitmentDoc[]>();
+  projects = new Map<string, FirestoreProjectDoc[]>();
 
   async listEvents(uid: string): Promise<FirestoreEventDoc[]> {
     return this.events.get(uid) ?? [];
@@ -52,6 +54,16 @@ class MemoryBackend implements TrackerBackend {
     const list = (this.commitments.get(uid) ?? []).filter((x) => x.id !== c.id);
     list.push(c);
     this.commitments.set(uid, list);
+  }
+
+  async listProjects(uid: string): Promise<FirestoreProjectDoc[]> {
+    return this.projects.get(uid) ?? [];
+  }
+
+  async saveProject(uid: string, p: FirestoreProjectDoc): Promise<void> {
+    const list = (this.projects.get(uid) ?? []).filter((x) => x.id !== p.id);
+    list.push(p);
+    this.projects.set(uid, list);
   }
 }
 
@@ -901,4 +913,143 @@ test('weekly_review prompt names activeCommitments and not activeCommitment', as
   ).content.text;
   assert.ok(text.includes('activeCommitments'));
   assert.ok(!/activeCommitment(?!s)/.test(text));
+});
+
+test('upsert_project, get_projects, structured work events & get_work_summary', async () => {
+  const db = new MemoryBackend();
+  const call = (id: number, name: string, args: Record<string, unknown>, now = NOW) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u-w1',
+      db,
+      now,
+    );
+  const parse = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+
+  // Batch upsert 2 projects (one derives slug from name).
+  const t0 = new Date('2026-12-01T10:00:00.000Z');
+  const up1 = parse(
+    await call(
+      1,
+      'upsert_project',
+      {
+        projects: [
+          {
+            id: 'nse_app',
+            name: 'NSE Mobile App',
+            kind: 'office',
+            status: 'active',
+            current_work: 'Biometric login',
+            next_step: 'Verify iOS FaceID',
+          },
+          {
+            name: 'Starting Again',
+            kind: 'personal',
+            status: 'paused',
+            currentWork: 'Plan C',
+          },
+        ],
+      },
+      t0,
+    ),
+  );
+  assert.equal(up1.saved.length, 2);
+  assert.equal(up1.saved[1].id, 'starting_again');
+
+  // Update preserves createdAt and omitted fields.
+  const t1 = new Date('2026-12-05T10:00:00.000Z');
+  const up2 = parse(
+    await call(
+      2,
+      'upsert_project',
+      { id: 'starting_again', status: 'active', next_step: 'Build projects' },
+      t1,
+    ),
+  );
+  assert.equal(up2.saved.createdAt, t0.toISOString());
+  assert.equal(up2.saved.updatedAt, t1.toISOString());
+  assert.equal(up2.saved.currentWork, 'Plan C');
+  assert.equal(up2.saved.nextStep, 'Build projects');
+
+  // Reject invalid work category.
+  const badWork = await call(3, 'log_events', {
+    request_id: 'w-bad',
+    events: [{ date: '2026-12-09', type: 'work', label: 'nse_app', category: 'bogus_cat' }],
+  });
+  assert.equal((badWork?.result as { isError?: boolean }).isError, true);
+
+  // Log valid work events (including historical approx + today's work), verify lastWorkedDate bump.
+  const t2 = new Date('2026-12-09T04:30:00.000Z');
+  await call(
+    4,
+    'log_events',
+    {
+      request_id: 'w-ok-1',
+      events: [
+        {
+          date: '2026-09-20',
+          type: 'work',
+          label: 'nse_app',
+          category: 'research',
+          approx: true,
+          source: 'chatgpt',
+          note: 'Root detection architecture',
+        },
+        {
+          date: '2026-12-09',
+          time: '10:00',
+          type: 'work',
+          label: 'nse_app',
+          category: 'feature',
+          source: 'vscode',
+          note: 'Completed push notification routing',
+        },
+      ],
+    },
+    t2,
+  );
+
+  const projs = parse(await call(5, 'get_projects', { kind: 'office' }));
+  assert.equal(projs.projects.length, 1);
+  assert.equal(projs.projects[0].lastWorkedDate, '2026-12-09');
+
+  const summary = parse(
+    await call(6, 'get_work_summary', { days: 180, end_date: '2026-12-09', project: 'nse_app' }),
+  );
+  assert.equal(summary.totalWorkEntries, 2);
+  assert.equal(summary.byProject[0].projectId, 'nse_app');
+  assert.equal(summary.byProject[0].byCategory.feature, 1);
+  assert.equal(summary.byProject[0].byCategory.research, 1);
+  assert.equal(summary.byProject[0].entries[0].summary, 'Completed push notification routing');
+  assert.equal(summary.byProject[0].entries[1].approx, true);
+
+  const brief = parse(await call(7, 'get_brief', { days: 7, end_date: '2026-12-09' }));
+  assert.equal(brief.activeProjects.length, 2);
+});
+
+test('prompts/list and prompts/get expose log_work and import_known_work', async () => {
+  const db = new MemoryBackend();
+  const listRes = await handleMcpRpc(
+    { jsonrpc: '2.0', id: 1, method: 'prompts/list' },
+    'u-p',
+    db,
+    NOW,
+  );
+  const names = (listRes?.result as { prompts: Array<{ name: string }> }).prompts.map((p) => p.name);
+  assert.ok(names.includes('log_work'));
+  assert.ok(names.includes('import_known_work'));
+
+  for (const name of ['log_work', 'import_known_work']) {
+    const res = await handleMcpRpc(
+      { jsonrpc: '2.0', id: 2, method: 'prompts/get', params: { name } },
+      'u-p',
+      db,
+      NOW,
+    );
+    const text = (
+      (res?.result as { messages: Array<{ content: { text: string } }> }).messages[0]
+    ).content.text;
+    assert.ok(text.includes('upsert_project'));
+  }
 });

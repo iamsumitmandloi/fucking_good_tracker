@@ -7,8 +7,10 @@ import 'package:starting_again/core/clock.dart';
 import 'package:starting_again/data/firebase/auth_repository.dart';
 import 'package:starting_again/data/repo/events_repository.dart';
 import 'package:starting_again/data/repo/mcp_token_repository.dart';
+import 'package:starting_again/data/repo/projects_repository.dart';
 import 'package:starting_again/data/repo/settings_repository.dart';
 import 'package:starting_again/domain/event.dart';
+import 'package:starting_again/domain/project.dart';
 
 ThemeData testTheme() => buildTheme(display: (s) => s, body: (s) => s);
 
@@ -17,6 +19,7 @@ class TestAppHarness {
     required this.deps,
     required this.authStore,
     required this.eventsStore,
+    required this.projectsStore,
     required this.settingsStore,
     required this.mcpTokenStore,
   });
@@ -24,6 +27,7 @@ class TestAppHarness {
   final AppDeps deps;
   final InMemoryAuthStore authStore;
   final InMemoryEventsStore eventsStore;
+  final InMemoryProjectsStore projectsStore;
   final InMemorySettingsStore settingsStore;
   final InMemoryMcpTokenStore mcpTokenStore;
 
@@ -36,17 +40,20 @@ class TestAppHarness {
   factory TestAppHarness.create({
     AuthUser? user = defaultUser,
     List<Event> events = const [],
+    List<Project> projects = const [],
     Clock? clock,
   }) {
     final authStore = InMemoryAuthStore(initialUser: user);
     final uid = user?.uid ?? defaultUser.uid;
     final eventsStore = InMemoryEventsStore({uid: events});
+    final projectsStore = InMemoryProjectsStore({uid: projects});
     final settingsStore = InMemorySettingsStore();
     final mcpTokenStore = InMemoryMcpTokenStore();
     final deps = AppDeps.create(
       clock: clock ?? FixedClock.ist(2026, 11, 17, 23),
       authStore: authStore,
       eventsStore: eventsStore,
+      projectsStore: projectsStore,
       settingsStore: settingsStore,
       mcpTokenStore: mcpTokenStore,
     );
@@ -54,6 +61,7 @@ class TestAppHarness {
       deps: deps,
       authStore: authStore,
       eventsStore: eventsStore,
+      projectsStore: projectsStore,
       settingsStore: settingsStore,
       mcpTokenStore: mcpTokenStore,
     );
@@ -85,6 +93,7 @@ class TestAppHarness {
     deps.dispose();
     authStore.dispose();
     eventsStore.dispose();
+    projectsStore.dispose();
     settingsStore.dispose();
     mcpTokenStore.dispose();
   }

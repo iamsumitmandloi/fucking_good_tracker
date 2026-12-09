@@ -5,6 +5,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/clock.dart';
 import '../../../core/formatters.dart';
 import '../../../data/repo/events_repository.dart';
+import '../../../data/repo/projects_repository.dart';
 import '../../../domain/viewer/metrics.dart';
 
 /// Scrollable tab body with pull-to-refresh against Firestore and 16 px gutters.
@@ -21,7 +22,19 @@ class ViewerPage extends StatelessWidget {
       child: RefreshIndicator(
         color: context.colors.accent,
         backgroundColor: context.colors.surface,
-        onRefresh: () => context.read<EventsRepository>().refresh(),
+        onRefresh: () async {
+          final events = context.read<EventsRepository>();
+          ProjectsRepository? projects;
+          try {
+            projects = context.read<ProjectsRepository>();
+          } on Object {
+            projects = null;
+          }
+          await Future.wait([
+            events.refresh(),
+            if (projects != null) projects.refresh(),
+          ]);
+        },
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(16, top, 16, 24),

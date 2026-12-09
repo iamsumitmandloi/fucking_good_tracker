@@ -1,4 +1,8 @@
-import type { FirestoreCommitmentDoc, FirestoreEventDoc } from './firestore.ts';
+import type {
+  FirestoreCommitmentDoc,
+  FirestoreEventDoc,
+  FirestoreProjectDoc,
+} from './firestore.ts';
 import { isCommuteSpend, isDeliverySpend, isFlexSpend } from './spend.ts';
 
 export function isDevOrTestId(id: string): boolean {
@@ -72,6 +76,15 @@ export interface BriefSummary {
     untimedEvents: number;
   };
   activeCommitments: FirestoreCommitmentDoc[];
+  activeProjects: Array<{
+    id: string;
+    name: string;
+    kind: string;
+    status: string;
+    currentWork: string | null;
+    nextStep: string | null;
+    lastWorkedDate: string | null;
+  }>;
   recentEvents: Array<{
     id: string;
     date: string;
@@ -79,6 +92,36 @@ export interface BriefSummary {
     type: string;
     summary: string;
   }>;
+}
+
+export interface WorkSummaryItem {
+  id: string;
+  date: string;
+  time: string | null;
+  category: string | null;
+  summary: string;
+  approx: boolean;
+  source: string;
+}
+
+export interface WorkProjectBucket {
+  projectId: string;
+  name: string;
+  kind: string | null;
+  status: string | null;
+  currentWork: string | null;
+  nextStep: string | null;
+  totalEntries: number;
+  byCategory: Record<string, number>;
+  byMonth: Record<string, number>;
+  entries: WorkSummaryItem[];
+}
+
+export interface WorkSummaryResult {
+  window: { start: string; end: string; days: number };
+  totalWorkEntries: number;
+  projects: FirestoreProjectDoc[];
+  byProject: WorkProjectBucket[];
 }
 
 export interface DailyRow {
@@ -243,6 +286,11 @@ export function formatEventSummary(e: FirestoreEventDoc): string {
     const prefix = e.type === 'nap' ? 'nap ' : '';
     return `${prefix}${e.approx ? '~' : ''}${h} (${e.time ?? '?'} → ${e.endTime ?? '?'})`;
   }
+  if (e.type === 'work') {
+    const tag = [e.label, e.category].filter(Boolean).join(' · ');
+    const summary = e.note?.trim() || e.label || 'Work';
+    return tag && e.note ? `[${tag}] ${e.note}` : summary;
+  }
   const qtyPart = e.qty != null ? `${e.qty}${e.unit ? ` ${e.unit}` : ''}` : '';
   return [qtyPart, e.label ?? e.type].filter(Boolean).join(' · ');
 }
@@ -253,6 +301,7 @@ export function buildBrief(
   days = 7,
   endDate = istToday(),
   cigBudget = 5,
+  projects: FirestoreProjectDoc[] = [],
 ): BriefSummary {
   const clean = effectiveEvents(rawEvents);
   const windowDays = dateRangeEnding(endDate, Math.max(1, Math.min(31, days)));
@@ -350,6 +399,18 @@ export function buildBrief(
   const activeCommitments = commitments
     .filter((c) => c.status === 'active')
     .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+  const activeProjects = projects
+    .filter((p) => p.status === 'active')
+    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      kind: p.kind,
+      status: p.status,
+      currentWork: p.currentWork ?? null,
+      nextStep: p.nextStep ?? null,
+      lastWorkedDate: p.lastWorkedDate ?? null,
+    }));
 
   return {
     window: {
@@ -408,6 +469,7 @@ export function buildBrief(
     daily,
     quality: { approxEvents, untimedEvents },
     activeCommitments,
+    activeProjects,
     recentEvents: inWindow.slice(-8).map((e) => ({
       id: e.id,
       date: e.date,
@@ -415,5 +477,100 @@ export function buildBrief(
       type: e.type,
       summary: formatEventSummary(e),
     })),
+  };
+}
+
+export function buildWorkSummary(
+  rawEvents: FirestoreEventDoc[],
+  projects: FirestoreProjectDoc[],
+  days = 180,
+  endDate = istToday(),
+  projectFilter?: string | null,
+): WorkSummaryResult {
+  const clampedDays = Math.max(1, Math.min(365, days));
+  const windowDays = dateRangeEnding(endDate, clampedDays);
+  const start = windowDays[0];
+  const end = windowDays[windowDays.length - 1];
+  const filterKey = projectFilter?.trim().toLowerCase() || null;
+
+  const sortedProjects = [...projects].sort((a, b) =>
+    (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''),
+  );
+  const projectMap = new Map<string, FirestoreProjectDoc>();
+  for (const p of sortedProjects) projectMap.set(p.id.toLowerCase(), p);
+
+  const clean = effectiveEvents(rawEvents).filter(
+    (e) => e.type === 'work' && e.date >= start && e.date <= end,
+  );
+
+  const buckets = new Map<string, WorkProjectBucket>();
+  for (const p of sortedProjects) {
+    if (filterKey && p.id.toLowerCase() !== filterKey) continue;
+    buckets.set(p.id.toLowerCase(), {
+      projectId: p.id,
+      name: p.name,
+      kind: p.kind,
+      status: p.status,
+      currentWork: p.currentWork ?? null,
+      nextStep: p.nextStep ?? null,
+      totalEntries: 0,
+      byCategory: {},
+      byMonth: {},
+      entries: [],
+    });
+  }
+
+  let totalWorkEntries = 0;
+  for (let i = clean.length - 1; i >= 0; i--) {
+    const e = clean[i];
+    const rawKey = e.label?.trim() || 'unassigned';
+    const key = rawKey.toLowerCase();
+    if (filterKey && key !== filterKey) continue;
+    totalWorkEntries++;
+
+    let b = buckets.get(key);
+    if (!b) {
+      const meta = projectMap.get(key);
+      b = {
+        projectId: meta?.id ?? rawKey,
+        name: meta?.name ?? rawKey,
+        kind: meta?.kind ?? null,
+        status: meta?.status ?? null,
+        currentWork: meta?.currentWork ?? null,
+        nextStep: meta?.nextStep ?? null,
+        totalEntries: 0,
+        byCategory: {},
+        byMonth: {},
+        entries: [],
+      };
+      buckets.set(key, b);
+    }
+    b.totalEntries++;
+    const cat = e.category?.trim().toLowerCase() || 'uncategorized';
+    b.byCategory[cat] = (b.byCategory[cat] ?? 0) + 1;
+    const ym = e.date.slice(0, 7);
+    b.byMonth[ym] = (b.byMonth[ym] ?? 0) + 1;
+    b.entries.push({
+      id: e.id,
+      date: e.date,
+      time: e.time ?? null,
+      category: e.category ?? null,
+      summary: e.note?.trim() || e.label?.trim() || 'Work',
+      approx: Boolean(e.approx),
+      source: e.source,
+    });
+  }
+
+  const byProject = Array.from(buckets.values()).sort(
+    (a, b) => b.totalEntries - a.totalEntries || a.name.localeCompare(b.name),
+  );
+
+  return {
+    window: { start, end, days: windowDays.length },
+    totalWorkEntries,
+    projects: filterKey
+      ? sortedProjects.filter((p) => p.id.toLowerCase() === filterKey)
+      : sortedProjects,
+    byProject,
   };
 }

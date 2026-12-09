@@ -58,6 +58,21 @@ service cloud.firestore {
     //   - updatedAt: timestamp | string (optional, string <= 64 chars)
     //   - removedAt: timestamp | string | null (optional, string <= 64 chars)
     //
+    // Subcollection: users/{uid}/projects
+    // Document ID: {projectId} (1..64 chars, ^[a-z0-9][a-z0-9_-]{0,63}$)
+    // Fields:
+    //   - id: string (required, immutable, == projectId, ^[a-z0-9][a-z0-9_-]{0,63}$)
+    //   - name: string (required, 1..120 chars)
+    //   - kind: 'office' | 'personal' (required)
+    //   - status: 'active' | 'paused' | 'shipped' (required)
+    //   - currentWork: string | null (optional, <= 300 chars)
+    //   - nextStep: string | null (optional, <= 300 chars)
+    //   - blockers: string | null (optional, <= 300 chars)
+    //   - links: string | null (optional, <= 500 chars)
+    //   - lastWorkedDate: string | null (optional, YYYY-MM-DD)
+    //   - createdAt: timestamp | string (required, immutable, string <= 64 chars)
+    //   - updatedAt: timestamp | string (required, string <= 64 chars)
+    //
     // Collection: mcpTokens
     // Document ID: {tokenHash} (SHA-256 hex, ^[a-f0-9]{64}$)
     // Create + Read/Delete by owner (updates forbidden)
@@ -194,6 +209,33 @@ service cloud.firestore {
         (!('removedAt' in data) || data.removedAt == null || isTimestampOrString(data.removedAt));
     }
 
+    function isValidProject(data, projectId) {
+      return projectId is string &&
+        projectId.size() >= 1 &&
+        projectId.size() <= 64 &&
+        projectId.matches('^[a-z0-9][a-z0-9_-]{0,63}$') &&
+        hasOnlyAllowedFields([
+          'id', 'name', 'kind', 'status', 'currentWork', 'nextStep',
+          'blockers', 'links', 'lastWorkedDate', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id', 'name', 'kind', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string &&
+        data.id == projectId &&
+        data.id.matches('^[a-z0-9][a-z0-9_-]{0,63}$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.kind is string && data.kind in ['office', 'personal'] &&
+        data.status is string && data.status in ['active', 'paused', 'shipped'] &&
+        (!('currentWork' in data) || data.currentWork == null || (data.currentWork is string && data.currentWork.size() <= 300)) &&
+        (!('nextStep' in data) || data.nextStep == null || (data.nextStep is string && data.nextStep.size() <= 300)) &&
+        (!('blockers' in data) || data.blockers == null || (data.blockers is string && data.blockers.size() <= 300)) &&
+        (!('links' in data) || data.links == null || (data.links is string && data.links.size() <= 500)) &&
+        (!('lastWorkedDate' in data) || data.lastWorkedDate == null || isValidDateYmd(data.lastWorkedDate)) &&
+        isTimestampOrString(data.createdAt) &&
+        isTimestampOrString(data.updatedAt);
+    }
+
     function isValidMcpToken(data, tokenHash) {
       return tokenHash.matches('^[a-f0-9]{64}$') &&
         hasOnlyAllowedFields(['uid', 'label', 'prefix', 'createdAt']) &&
@@ -223,6 +265,14 @@ service cloud.firestore {
         allow create: if isOwner(uid) && isValidCommitment(request.resource.data, commitmentId);
         allow update: if isOwner(uid) &&
           isValidCommitment(request.resource.data, commitmentId) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']);
+      }
+
+      match /projects/{projectId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidProject(request.resource.data, projectId);
+        allow update: if isOwner(uid) &&
+          isValidProject(request.resource.data, projectId) &&
           areImmutableFieldsUnchanged(['id', 'createdAt']);
       }
     }

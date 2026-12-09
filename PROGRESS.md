@@ -3,6 +3,22 @@
 **Current branch:** `feat/firebase-web-mcp` (branched from `main`; `with_voice_loggin` preserves the voice + in-app logging implementation).
 **Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-09`).
 
+## 2026-12-09: Projects + Structured Daily Work Log shipped
+- **Firestore schema & rules ([`firestore.rules`](firestore.rules)):**
+  - Added owner-isolated `users/{uid}/projects/{projectId}` subcollection (`id` slug matching `^[a-z0-9][a-z0-9_-]{0,63}$`, `name`, `kind`: `'office' | 'personal'`, `status`: `'active' | 'paused' | 'shipped'`, optional `currentWork`, `nextStep`, `blockers`, `links`, `lastWorkedDate`, immutable `id` + `createdAt`, updated `updatedAt`). Compiled via `firebase deploy --only firestore:rules --dry-run`.
+- **Cloudflare Workers MCP server (`mcp-server/src/`):**
+  - Added `FirestoreProjectDoc` + `listProjects` / `saveProject` REST methods (`firestore.ts`).
+  - Added `upsert_project` (single or batch `projects[]`), `get_projects`, and `get_work_summary` tools, structured `work` category validation (`feature|bugfix|refactor|review|deploy|meeting|research|ops|other`), automatic `lastWorkedDate` bumps on logged/fixed `work` events, and `activeProjects` inside `get_brief` (`mcp.ts`, `stats.ts`).
+  - Added `log_work` and `import_known_work` MCP prompts so VS Code / Claude / ChatGPT can backfill known project context and log daily work milestones, plus aligned skill docs (`skills/starting-again/SKILL.md`, `app/lib/core/agent_skill.dart`).
+- **Flutter viewer (`/work` & Domain/Repo layer):**
+  - Added `Project`, `ProjectKind`, `ProjectStatus` (`app/lib/domain/project.dart`), `ProjectsRepository` / `FirestoreProjectsStore` / `InMemoryProjectsStore` (`app/lib/data/repo/projects_repository.dart`), `AppDeps` + `ViewerCubit` wiring (`ProjectsRepository` stream + `ViewerState.projects`), and pull-to-refresh in `ViewerPage`.
+  - Extended `WorkLogEntry` / `WorkPeriodBreakdown` (`period_details.dart`) and `DayView` (`day_view.dart`) for project-grouped work counts (`workByProject`) and structured summaries while preserving legacy `work` rows.
+  - Upgraded `WorkStudyScreen` (`app/lib/features/viewer/work/work_study_screen.dart`) with interactive `Projects` cards (`Now`, `Next`, `Blocked`, `Last worked`, status/kind badges, tap-to-filter), `Where work went` project bars, and filterable `Work log` rows.
+- **Verified (`2026-12-09`):**
+  - `mcp-server/`: `npm run typecheck` clean, `npm test` (`24 passed, 0 failed`).
+  - `app/`: `dart format --output=none --set-exit-if-changed lib test` (`79 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`82 passed, 14 skipped` optional backfill fixture tests), `flutter build web --release` (`✓ Built build/web`).
+  - Still open (next): Reviews & Check-ins store + Plan D (`/reviews`) and live nap/sleep data cleanups.
+
 ## 2026-12-09: Viewer Plan C shipped (Food, Work & study, Notes & energy, Money Travel & Orders)
 - **Plan C domain derivations (`app/lib/domain/viewer/period_details.dart`, exported via `period_metrics.dart`):**
   - Added `computeFoodBreakdown` (meals/snacks excluding `isProtein` gram entries, tea/coffee cups, late eating `>= 22:00` or `< 04:00`, `food.*` spend categories & cooked-by-others %, supplements), `computeTravelBreakdown` (`transport.ride` vs `transport.public`, `purpose` `'office'`/`'other'` with legacy label fallback), `computeOrders` (grouping `quick_commerce`/`food_delivery`/`online` by `orderRef` or `(date, time, merchant)`, excluding `transport`/`subscriptions`/`bills`/`learning_career`), `computeWorkBreakdown` (`study`, `job_action`, `screen_time` with `total`-row precedence, `work`), `computeNotesBreakdown` (filtering private `cd` events & `cd`-related notes, plus `energy`/`mood`), and `yearDetailsOfYear` cached in `ViewerCubit` (`ViewerState.yearDetails`).

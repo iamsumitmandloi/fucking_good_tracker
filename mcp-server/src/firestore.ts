@@ -43,6 +43,20 @@ export interface FirestoreCommitmentDoc {
   removedAt?: string | null;
 }
 
+export interface FirestoreProjectDoc {
+  id: string;
+  name: string;
+  kind: 'office' | 'personal';
+  status: 'active' | 'paused' | 'shipped';
+  currentWork?: string | null;
+  nextStep?: string | null;
+  blockers?: string | null;
+  links?: string | null;
+  lastWorkedDate?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 type FsVal =
   | { stringValue: string }
   | { integerValue: string }
@@ -319,6 +333,46 @@ export class FirestoreClient {
     if (!res.ok) {
       throw new Error(
         `Firestore commitment write ${res.status}: ${await res.text()}`,
+      );
+    }
+  }
+
+  async listProjects(uid: string): Promise<FirestoreProjectDoc[]> {
+    const out: FirestoreProjectDoc[] = [];
+    let pageToken: string | undefined;
+    const hdrs = await this.headers();
+    do {
+      const url = new URL(`${this.baseUrl}/users/${uid}/projects`);
+      url.searchParams.set('pageSize', '500');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const res = await fetch(url.toString(), { headers: hdrs });
+      if (!res.ok) return out;
+      const json = (await res.json()) as {
+        documents?: FsDoc[];
+        nextPageToken?: string;
+      };
+      for (const d of json.documents ?? []) {
+        out.push(decodeDoc<FirestoreProjectDoc>(d));
+      }
+      pageToken = json.nextPageToken;
+    } while (pageToken);
+    return out;
+  }
+
+  async saveProject(uid: string, p: FirestoreProjectDoc): Promise<void> {
+    const res = await fetch(
+      `${this.baseUrl}/users/${uid}/projects/${encodeURIComponent(p.id)}`,
+      {
+        method: 'PATCH',
+        headers: await this.headers(),
+        body: JSON.stringify({
+          fields: encodeFields(p as unknown as Record<string, unknown>),
+        }),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(
+        `Firestore project write ${res.status}: ${await res.text()}`,
       );
     }
   }

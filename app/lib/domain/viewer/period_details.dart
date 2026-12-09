@@ -510,15 +510,32 @@ class WorkLogEntry extends Equatable {
     this.time,
     required this.summary,
     this.detail,
+    this.project,
+    this.category,
+    this.source,
+    this.approx = false,
   });
 
   final String date;
   final String? time;
   final String summary;
   final String? detail;
+  final String? project;
+  final String? category;
+  final String? source;
+  final bool approx;
 
   @override
-  List<Object?> get props => [date, time, summary, detail];
+  List<Object?> get props => [
+    date,
+    time,
+    summary,
+    detail,
+    project,
+    category,
+    source,
+    approx,
+  ];
 }
 
 class ScreenTimeEntry extends Equatable {
@@ -545,6 +562,7 @@ class WorkPeriodBreakdown extends Equatable {
     this.studyMinutesTotal,
     this.jobActions = const [],
     this.workNotes = const [],
+    this.workByProject = const {},
     this.screenTimeEntries = const [],
     this.dailyScreenTime = const [],
     this.screenTimeAvgMin,
@@ -556,6 +574,7 @@ class WorkPeriodBreakdown extends Equatable {
   final int? studyMinutesTotal;
   final List<JobActionEntry> jobActions;
   final List<WorkLogEntry> workNotes;
+  final Map<String, int> workByProject;
   final List<ScreenTimeEntry> screenTimeEntries;
   final List<double?> dailyScreenTime;
   final double? screenTimeAvgMin;
@@ -568,6 +587,7 @@ class WorkPeriodBreakdown extends Equatable {
     studyMinutesTotal,
     jobActions,
     workNotes,
+    workByProject,
     screenTimeEntries,
     dailyScreenTime,
     screenTimeAvgMin,
@@ -584,6 +604,7 @@ WorkPeriodBreakdown computeWorkBreakdown(
   final study = <StudyEntry>[];
   final jobs = <JobActionEntry>[];
   final work = <WorkLogEntry>[];
+  final workByProj = <String, int>{};
   final screenEntries = <ScreenTimeEntry>[];
   final dailyScreen = <double?>[];
   var studyMins = 0;
@@ -629,19 +650,26 @@ WorkPeriodBreakdown computeWorkBreakdown(
         case EventType.work:
           final lbl = e.label?.trim();
           final note = e.note?.trim();
-          final summary = (lbl != null && lbl.isNotEmpty)
-              ? lbl
-              : ((note != null && note.isNotEmpty) ? note : 'Work');
-          final detail =
-              (lbl != null && lbl.isNotEmpty && note != null && note.isNotEmpty)
+          final cat = e.category?.trim();
+          final hasLbl = lbl != null && lbl.isNotEmpty;
+          final hasNote = note != null && note.isNotEmpty;
+          final hasCat = cat != null && cat.isNotEmpty;
+          final project = (hasNote || hasCat) && hasLbl ? lbl : null;
+          final summary = hasNote
               ? note
-              : null;
+              : (hasLbl ? lbl : (hasCat ? cat : 'Work'));
+          final bucket = project ?? 'general';
+          workByProj[bucket] = (workByProj[bucket] ?? 0) + 1;
+          final src = e.source.trim();
           work.add(
             WorkLogEntry(
               date: d,
               time: e.time,
               summary: summary,
-              detail: detail,
+              project: project,
+              category: hasCat ? cat : null,
+              source: src.isEmpty ? null : src,
+              approx: e.approx,
             ),
           );
           break;
@@ -677,12 +705,19 @@ WorkPeriodBreakdown computeWorkBreakdown(
     dailyScreen.add(dayScreen);
   }
 
+  final projectEntries = workByProj.entries.toList()
+    ..sort((a, b) {
+      final c = b.value.compareTo(a.value);
+      return c != 0 ? c : a.key.compareTo(b.key);
+    });
+
   return WorkPeriodBreakdown(
     days: days,
     studySessions: study.reversed.toList(),
     studyMinutesTotal: hasStudyMins ? studyMins : null,
     jobActions: jobs.reversed.toList(),
     workNotes: work.reversed.toList(),
+    workByProject: {for (final entry in projectEntries) entry.key: entry.value},
     screenTimeEntries: screenEntries.reversed.toList(),
     dailyScreenTime: dailyScreen,
     screenTimeAvgMin: meanOf(dailyScreen),

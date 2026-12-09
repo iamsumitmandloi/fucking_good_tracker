@@ -1,6 +1,7 @@
 import type {
   FirestoreCommitmentDoc,
   FirestoreEventDoc,
+  FirestoreProjectDoc,
 } from './firestore.ts';
 import {
   BUCKETS,
@@ -14,6 +15,7 @@ import {
 } from './spend.ts';
 import {
   buildBrief,
+  buildWorkSummary,
   effectiveEvents,
   formatEventSummary,
   istToday,
@@ -68,6 +70,21 @@ export const CIG_TRIGGERS = new Set([
   'other',
 ]);
 
+export const WORK_CATEGORIES = new Set([
+  'feature',
+  'bugfix',
+  'refactor',
+  'review',
+  'deploy',
+  'meeting',
+  'research',
+  'ops',
+  'other',
+]);
+
+export const PROJECT_KINDS = new Set(['office', 'personal']);
+export const PROJECT_STATUSES = new Set(['active', 'paused', 'shipped']);
+
 export interface TrackerBackend {
   listEvents(uid: string): Promise<FirestoreEventDoc[]>;
   createEventsIdempotent(
@@ -76,6 +93,8 @@ export interface TrackerBackend {
   ): Promise<{ added: string[]; skipped: string[] }>;
   listCommitments(uid: string): Promise<FirestoreCommitmentDoc[]>;
   saveCommitment(uid: string, c: FirestoreCommitmentDoc): Promise<void>;
+  listProjects(uid: string): Promise<FirestoreProjectDoc[]>;
+  saveProject(uid: string, p: FirestoreProjectDoc): Promise<void>;
 }
 
 interface RawEventInput {
@@ -151,6 +170,12 @@ export function normalizeEventInput(
       error: `events[${index}]: trigger must be one of ${Array.from(CIG_TRIGGERS).join(', ')}`,
     };
   }
+  const workCategory = type === 'work' ? cleanKey(raw.category) : null;
+  if (type === 'work' && workCategory && !WORK_CATEGORIES.has(workCategory)) {
+    return {
+      error: `events[${index}]: work category must be one of ${Array.from(WORK_CATEGORIES).join(', ')}`,
+    };
+  }
   const safeReq = requestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
   const id = raw.id?.trim() || `mcp_${safeReq}_${index}`;
   return {
@@ -164,7 +189,11 @@ export function normalizeEventInput(
       unit: raw.unit ?? null,
       label: raw.label ?? null,
       amountInr: typeof amount === 'number' ? amount : null,
-      category: MONEY_TYPES.has(type) ? money.category : (raw.category ?? null),
+      category: MONEY_TYPES.has(type)
+        ? money.category
+        : type === 'work'
+          ? workCategory
+          : (raw.category ?? null),
       approx: Boolean(raw.approx),
       source: (raw.source ?? 'mcp').slice(0, 64) || 'mcp',
       note: raw.note ?? null,
@@ -368,7 +397,7 @@ const TOOLS = [
               },
               category: {
                 type: ['string', 'null'],
-                description: `spend: one of ${spendCategoryList().join(', ')} (other needs a note). transfer: one of ${Array.from(TRANSFER_CATEGORIES).join(', ')}.`,
+                description: `spend: one of ${spendCategoryList().join(', ')} (other needs a note). transfer: one of ${Array.from(TRANSFER_CATEGORIES).join(', ')}. work: optional ${Array.from(WORK_CATEGORIES).join(', ')}.`,
               },
               channel: {
                 type: ['string', 'null'],
@@ -479,6 +508,59 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'upsert_project',
+    description:
+      'Create or update one project (or several via projects[]) in users/{uid}/projects. Stores live state (currentWork, nextStep, blockers, status) separately from completed work events.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Slug id, e.g. nse_app or starting_again' },
+        name: { type: 'string', description: 'Display name (required when creating)' },
+        kind: { type: 'string', enum: ['office', 'personal'] },
+        status: { type: 'string', enum: ['active', 'paused', 'shipped'] },
+        current_work: { type: ['string', 'null'] },
+        currentWork: { type: ['string', 'null'] },
+        next_step: { type: ['string', 'null'] },
+        nextStep: { type: ['string', 'null'] },
+        blockers: { type: ['string', 'null'] },
+        links: { type: ['string', 'null'], description: 'Repo/docs links summary' },
+        last_worked_date: { type: ['string', 'null'], description: 'yyyy-MM-dd (IST)' },
+        lastWorkedDate: { type: ['string', 'null'], description: 'yyyy-MM-dd (IST)' },
+        projects: {
+          type: 'array',
+          maxItems: 20,
+          description: 'Optional batch of projects to register/update in one call.',
+          items: { type: 'object' },
+        },
+      },
+    },
+  },
+  {
+    name: 'get_projects',
+    description:
+      'List the user’s registered apps/projects and what feature/step is currently active on each.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['active', 'paused', 'shipped'] },
+        kind: { type: 'string', enum: ['office', 'personal'] },
+      },
+    },
+  },
+  {
+    name: 'get_work_summary',
+    description:
+      'Get compact multi-month work summary (up to 365 days, default 180) grouped by project and month, plus current project states.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        days: { type: 'integer', minimum: 1, maximum: 365, default: 180 },
+        end_date: { type: 'string', description: 'yyyy-MM-dd (IST), defaults to today' },
+        project: { type: 'string', description: 'Optional project id/label filter' },
+      },
+    },
+  },
 ];
 
 export interface JsonRpcRequest {
@@ -514,7 +596,7 @@ export async function handleMcpRpc(
         capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: { name: 'starting-again-mcp', version: '1.0.0' },
         instructions:
-          'Starting Again rules: (1) Separate consumption and payment into two rows; amount_inr ONLY on type="spend" or "transfer"; spend category from the fixed list (see log_events). (2) Buying a pack != consuming. (3) Never log future plans. (4) Missing is never 0; use approx=true for estimates. (5) Use fix_event to void+replace. (6) Use get_brief for low-token summaries.',
+          'Starting Again rules: (1) Separate consumption and payment into two rows; amount_inr ONLY on type="spend" or "transfer"; spend category from the fixed list (see log_events). (2) Buying a pack != consuming. (3) Never log future plans. (4) Missing is never 0; use approx=true for estimates. (5) Use fix_event to void+replace. (6) Use get_brief / get_work_summary for low-token summaries. (7) Completed work goes in events (type="work", label=projectId, category); ongoing "currently working on" state goes in projects via upsert_project.',
       },
     };
   }
@@ -534,6 +616,14 @@ export async function handleMcpRpc(
             description: 'Extract real events from this chat, preview, then log via log_events.',
           },
           {
+            name: 'log_work',
+            description: 'Log completed work events (by time + project) and update active project currentWork/nextStep.',
+          },
+          {
+            name: 'import_known_work',
+            description: 'Register your known apps/projects and backfill remembered past milestones with approx=true.',
+          },
+          {
             name: 'weekly_review',
             description: 'Fetch get_brief and deliver an honest weekly review with receipts.',
           },
@@ -547,7 +637,11 @@ export async function handleMcpRpc(
     const text =
       name === 'weekly_review'
         ? 'Call get_brief(days=7), highlight patterns, call out missing_dates honestly without guilt, review each of activeCommitments, and propose one optional change via set_commitment.'
-        : 'Scan our conversation for events that actually happened to the user (skip plans/hypotheticals). Preview 1 line per entry. After confirmation, call log_events with a unique request_id.';
+        : name === 'log_work'
+          ? 'Call get_projects first to match existing project IDs. From our session/message, separate (1) COMPLETED work -> log_events (type="work", date yyyy-MM-dd IST, time HH:mm if known, label=projectId, category in feature|bugfix|refactor|review|deploy|meeting|research|ops|other, note=concise summary) and (2) ONGOING work / next step -> upsert_project (current_work, next_step). Preview 1 line each; after confirmation, save with a unique request_id. Never log plans as completed work events.'
+          : name === 'import_known_work'
+            ? 'Call get_projects and get_work_summary(days=365) first so nothing duplicates. Inspect what you remember from our workspace, git/repo context, or past chats about the user’s ~5 recurring apps/projects and past shipped milestones up to today. Propose a clear preview of upsert_project entries + approximate historical work events (type="work", approx=true when exact date/time is unknown, label=projectId, category, note). Ask for confirmation before writing.'
+            : 'Scan our conversation for events that actually happened to the user (skip plans/hypotheticals). Preview 1 line per entry. After confirmation, call log_events with a unique request_id.';
     return {
       jsonrpc: '2.0',
       id,
@@ -589,6 +683,7 @@ export async function handleMcpRpc(
         );
         if (batchError) return toolError(id, batchError);
         const res = await backend.createEventsIdempotent(uid, normalized);
+        await bumpProjectsLastWorked(uid, backend, normalized, nowIso);
         const receipt = normalized.map((e) => ({
           id: e.id,
           date: e.date,
@@ -649,6 +744,7 @@ export async function handleMcpRpc(
         if (batchError) return toolError(id, batchError);
         toWrite.push(...replacements);
         const res = await backend.createEventsIdempotent(uid, toWrite);
+        await bumpProjectsLastWorked(uid, backend, replacements, nowIso);
         return toolOk(id, { voided: targetId, added: res.added, skipped: res.skipped });
       }
 
@@ -658,11 +754,12 @@ export async function handleMcpRpc(
           typeof args.end_date === 'string' && DATE_RE.test(args.end_date)
             ? args.end_date
             : istToday(now);
-        const [events, commitments] = await Promise.all([
+        const [events, commitments, projects] = await Promise.all([
           backend.listEvents(uid),
           backend.listCommitments(uid),
+          backend.listProjects(uid),
         ]);
-        const brief = buildBrief(events, commitments, days, endDate);
+        const brief = buildBrief(events, commitments, days, endDate, 5, projects);
         return toolOk(id, brief);
       }
 
@@ -746,6 +843,76 @@ export async function handleMcpRpc(
         return toolOk(id, { saved: doc });
       }
 
+      if (toolName === 'upsert_project') {
+        const rawItems = Array.isArray(args.projects)
+          ? (args.projects as Array<Record<string, unknown>>)
+          : [args];
+        if (rawItems.length === 0 || rawItems.length > 20) {
+          return toolError(id, 'Provide 1 to 20 projects.');
+        }
+        const existingList = await backend.listProjects(uid);
+        const byId = new Map(existingList.map((p) => [p.id, p]));
+        const saved: FirestoreProjectDoc[] = [];
+
+        for (let i = 0; i < rawItems.length; i++) {
+          const item = rawItems[i];
+          const normalized = normalizeProjectInput(item, i, byId, nowIso);
+          if (normalized.error || !normalized.project) {
+            return toolError(id, normalized.error ?? 'Invalid project');
+          }
+          await backend.saveProject(uid, normalized.project);
+          byId.set(normalized.project.id, normalized.project);
+          saved.push(normalized.project);
+        }
+
+        return toolOk(
+          id,
+          Array.isArray(args.projects) ? { saved } : { saved: saved[0] },
+        );
+      }
+
+      if (toolName === 'get_projects') {
+        const statusFilter = cleanKey(args.status);
+        const kindFilter = cleanKey(args.kind);
+        if (statusFilter && !PROJECT_STATUSES.has(statusFilter)) {
+          return toolError(
+            id,
+            `status must be one of ${Array.from(PROJECT_STATUSES).join(', ')}`,
+          );
+        }
+        if (kindFilter && !PROJECT_KINDS.has(kindFilter)) {
+          return toolError(
+            id,
+            `kind must be one of ${Array.from(PROJECT_KINDS).join(', ')}`,
+          );
+        }
+        const list = (await backend.listProjects(uid))
+          .filter(
+            (p) =>
+              (!statusFilter || p.status === statusFilter) &&
+              (!kindFilter || p.kind === kindFilter),
+          )
+          .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+        return toolOk(id, { projects: list });
+      }
+
+      if (toolName === 'get_work_summary') {
+        const days = typeof args.days === 'number' ? args.days : 180;
+        const endDate =
+          typeof args.end_date === 'string' && DATE_RE.test(args.end_date)
+            ? args.end_date
+            : istToday(now);
+        const project = cleanStr(args.project);
+        const [events, projects] = await Promise.all([
+          backend.listEvents(uid),
+          backend.listProjects(uid),
+        ]);
+        return toolOk(
+          id,
+          buildWorkSummary(events, projects, days, endDate, project),
+        );
+      }
+
       return toolError(id, `Unknown tool: ${toolName}`);
     } catch (err) {
       return toolError(
@@ -781,4 +948,115 @@ function toolError(id: string | number | null, message: string): Record<string, 
       content: [{ type: 'text', text: message }],
     },
   };
+}
+
+const PROJECT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function slugifyProjectId(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '')
+    .slice(0, 64);
+}
+
+function normalizeProjectInput(
+  raw: Record<string, unknown>,
+  index: number,
+  existingById: Map<string, FirestoreProjectDoc>,
+  nowIso: string,
+): { project?: FirestoreProjectDoc; error?: string } {
+  const at = `projects[${index}]`;
+  const rawId = cleanStr(raw.id);
+  const rawName = cleanStr(raw.name, 120);
+  const id = rawId
+    ? slugifyProjectId(rawId)
+    : rawName
+      ? slugifyProjectId(rawName)
+      : '';
+  if (!id || !PROJECT_ID_RE.test(id)) {
+    return {
+      error: `${at}: valid slug id or name is required (letters/numbers/_/-, max 64 chars)`,
+    };
+  }
+  const prev = existingById.get(id);
+  const name = rawName ?? prev?.name ?? null;
+  if (!name) {
+    return { error: `${at}: name is required when creating project "${id}"` };
+  }
+  const kindRaw = raw.kind !== undefined ? cleanKey(raw.kind) : (prev?.kind ?? null);
+  if (!kindRaw || !PROJECT_KINDS.has(kindRaw)) {
+    return {
+      error: `${at}: kind must be one of ${Array.from(PROJECT_KINDS).join(', ')}`,
+    };
+  }
+  const statusRaw =
+    raw.status !== undefined ? cleanKey(raw.status) : (prev?.status ?? 'active');
+  if (!statusRaw || !PROJECT_STATUSES.has(statusRaw)) {
+    return {
+      error: `${at}: status must be one of ${Array.from(PROJECT_STATUSES).join(', ')}`,
+    };
+  }
+
+  const pickOptional = (snake: string, camel: string, prevVal: string | null | undefined, max: number) => {
+    if (snake in raw) return cleanStr(raw[snake], max);
+    if (camel in raw) return cleanStr(raw[camel], max);
+    return prevVal ?? null;
+  };
+
+  const lastWorked = pickOptional(
+    'last_worked_date',
+    'lastWorkedDate',
+    prev?.lastWorkedDate,
+    10,
+  );
+  if (lastWorked && !DATE_RE.test(lastWorked)) {
+    return { error: `${at}: last_worked_date must be yyyy-MM-dd` };
+  }
+
+  return {
+    project: {
+      id,
+      name,
+      kind: kindRaw as FirestoreProjectDoc['kind'],
+      status: statusRaw as FirestoreProjectDoc['status'],
+      currentWork: pickOptional('current_work', 'currentWork', prev?.currentWork, 300),
+      nextStep: pickOptional('next_step', 'nextStep', prev?.nextStep, 300),
+      blockers: 'blockers' in raw ? cleanStr(raw.blockers, 300) : (prev?.blockers ?? null),
+      links: 'links' in raw ? cleanStr(raw.links, 500) : (prev?.links ?? null),
+      lastWorkedDate: lastWorked,
+      createdAt: prev?.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    },
+  };
+}
+
+async function bumpProjectsLastWorked(
+  uid: string,
+  backend: TrackerBackend,
+  events: FirestoreEventDoc[],
+  nowIso: string,
+): Promise<void> {
+  const workDates = new Map<string, string>();
+  for (const e of events) {
+    if (e.type !== 'work' || !e.label) continue;
+    const key = e.label.trim().toLowerCase();
+    const cur = workDates.get(key);
+    if (!cur || e.date > cur) workDates.set(key, e.date);
+  }
+  if (workDates.size === 0) return;
+
+  const projects = await backend.listProjects(uid);
+  for (const p of projects) {
+    const latest = workDates.get(p.id.toLowerCase());
+    if (!latest) continue;
+    if (!p.lastWorkedDate || latest > p.lastWorkedDate) {
+      await backend.saveProject(uid, {
+        ...p,
+        lastWorkedDate: latest,
+        updatedAt: nowIso,
+      });
+    }
+  }
 }
