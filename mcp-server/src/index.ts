@@ -10,8 +10,10 @@ import {
   handleOAuthRegister,
   handleOAuthToken,
   protectedResourceMetadata,
+  verifyFirebaseIdToken,
   verifyOAuthAccessToken,
 } from './oauth.ts';
+import { handleViewerReflectAction } from './reflect.ts';
 
 export interface Env {
   FIREBASE_PROJECT_ID: string;
@@ -116,8 +118,39 @@ export default {
       return handleOAuthToken(request, oauthSecret, CORS_HEADERS);
     }
 
+    if (url.pathname === '/viewer/reflect' && request.method === 'POST') {
+      const authHeader = request.headers.get('Authorization') ?? '';
+      const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+      const idToken = bearerMatch ? bearerMatch[1].trim() : '';
+      if (!idToken) {
+        return unauthorizedResponse(origin, 'Missing Firebase ID token');
+      }
+      const uid = await verifyFirebaseIdToken(env.FIREBASE_WEB_API_KEY, idToken);
+      if (!uid) {
+        return unauthorizedResponse(origin, 'Invalid Firebase ID token');
+      }
+      const body = (await request.json()) as Record<string, unknown>;
+      const db = new FirestoreClient(
+        env.FIREBASE_PROJECT_ID,
+        env.FIREBASE_DATABASE_ID || '(default)',
+        sa,
+      );
+      const res = await handleViewerReflectAction(body, uid, db);
+      return jsonResponse(res.data, res.status);
+    }
+
     if (url.pathname !== '/mcp') {
       return jsonResponse({ error: 'Not found' }, 404);
+    }
+
+    if (url.searchParams.has('token')) {
+      return jsonResponse(
+        {
+          error:
+            'Query parameter ?token= is not allowed. Pass Authorization: Bearer <token>.',
+        },
+        400,
+      );
     }
 
     if (request.method === 'GET') {
@@ -132,9 +165,8 @@ export default {
     }
 
     const authHeader = request.headers.get('Authorization') ?? '';
-    const bearer = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : (url.searchParams.get('token') ?? '').trim();
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const bearer = bearerMatch ? bearerMatch[1].trim() : '';
 
     if (!bearer) {
       return unauthorizedResponse(origin, 'Missing Bearer token');

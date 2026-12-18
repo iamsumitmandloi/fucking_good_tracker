@@ -11,6 +11,7 @@ class MoreScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const items = [
+      (AppIcons.reflect, 'Reflect', '/reflect'),
       (AppIcons.sleep, 'Sleep', '/sleep'),
       (AppIcons.food, 'Food', '/food'),
       (AppIcons.body, 'Body', '/body'),

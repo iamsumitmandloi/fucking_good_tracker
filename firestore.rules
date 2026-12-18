@@ -73,6 +73,97 @@ service cloud.firestore {
     //   - createdAt: timestamp | string (required, immutable, string <= 64 chars)
     //   - updatedAt: timestamp | string (required, string <= 64 chars)
     //
+    // Reflect v1 stores (users/{uid}/journal, reviews, profile_facts, principles, profile/summary):
+    //   All client writes (create, update, delete) are denied by rules (`if false`).
+    //   Writes happen strictly through the MCP server's service account (which bypasses
+    //   Firestore Security Rules); the Flutter viewer is read-only for the signed-in owner.
+    //
+    // Subcollection: users/{uid}/journal
+    // Document ID: {journalId}
+    // Owner read-only (client create, update, delete forbidden)
+    // Fields:
+    //   - id: string (required, == journalId)
+    //   - date: string (required, YYYY-MM-DD, IST day the yap belongs to)
+    //   - startedAt: string (required, UTC ISO timestamp)
+    //   - endedAt: string (required, UTC ISO timestamp)
+    //   - input: 'chat' | 'text' | 'voice' (required)
+    //   - app: string (required)
+    //   - transcript: list<{role: string, text: string, time?: string | null}> (required; text only, no audio)
+    //   - summary: string (required)
+    //   - quotes: list<string> (required)
+    //   - plan: {when: string, then: string} | null (optional)
+    //   - mood: number | null (optional, 1..9)
+    //   - topics: list<string> (required)
+    //   - proposedEvents: list<{text: string, status: 'pending' | 'logged' | 'dropped', eventId?: string | null}> (required)
+    //   - lens: string | null (optional)
+    //   - note: string | null (optional)
+    //   - cdEventId: string | null (optional)
+    //   - requestId: string | null (optional)
+    //   - createdAt: string (required, UTC ISO timestamp)
+    //   - editedAt: string (required, UTC ISO timestamp)
+    //
+    // Subcollection: users/{uid}/reviews
+    // Document ID: {reviewId}
+    // Owner read-only (client create, update, delete forbidden)
+    // Fields:
+    //   - id: string (required, == reviewId)
+    //   - level: 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'halfyearly' | 'yearly' (required)
+    //   - periodStart: string (required, YYYY-MM-DD)
+    //   - periodEnd: string (required, YYYY-MM-DD)
+    //   - writtenAt: string (required, UTC ISO timestamp)
+    //   - writtenBy: string (required)
+    //   - body: string (required)
+    //   - sections: list<{label: string, text: string}> | null (optional)
+    //   - numbers: map | null (optional)
+    //   - oneThing: string (required)
+    //   - hasJournal: bool (required)
+    //   - inputs: {eventCount: number, journalIds: list<string>, lowerReviewIds: list<string>, note?: string | null} (required)
+    //   - migratedFromSheet: bool (optional)
+    //   - createdAt: string (required, UTC ISO timestamp)
+    //   - editedAt: string (required, UTC ISO timestamp)
+    //
+    // Subcollection: users/{uid}/profile_facts
+    // Document ID: {factId}
+    // Owner read-only (client create, update, delete forbidden)
+    // Fields:
+    //   - id: string (required, == factId)
+    //   - section: 'goals' | 'values' | 'people' | 'triggers' | 'what_helps' | 'strengths' | 'limits' | 'patterns' (required)
+    //   - text: string (required)
+    //   - kind: 'stated' | 'inferred' (required)
+    //   - status: 'proposed' | 'confirmed' | 'retired' (required)
+    //   - source: {type: 'yap' | 'review' | 'chat' | 'user', id?: string | null, date: string, label?: string | null} (required)
+    //   - createdAt: string (required, UTC ISO timestamp)
+    //   - confirmedAt: string | null (optional)
+    //   - lastSeenAt: string | null (optional)
+    //   - validFrom: string | null (optional)
+    //   - validTo: string | null (optional)
+    //   - supersededBy: string | null (optional)
+    //   - retiredReason: string | null (optional)
+    //   - evidence: list<string> (required)
+    //   - timesSeen: number (required)
+    //   - editedAt: string | null (optional)
+    //
+    // Subcollection: users/{uid}/principles
+    // Document ID: {principleId}
+    // Owner read-only (client create, update, delete forbidden)
+    // Fields:
+    //   - id: string (required, == principleId)
+    //   - text: string (required)
+    //   - source: {type: 'yap' | 'review' | 'chat' | 'user', id?: string | null, date: string, label?: string | null} (required)
+    //   - createdAt: string (required, UTC ISO timestamp)
+    //   - editedAt: string | null (optional)
+    //
+    // Subcollection: users/{uid}/profile
+    // Document ID: summary (only `users/{uid}/profile/summary` is readable by owner)
+    // Owner read-only (client create, update, delete forbidden)
+    // Fields:
+    //   - id: string (required, 'summary')
+    //   - text: string (required)
+    //   - factCount: number (required)
+    //   - factIds: list<string> (optional)
+    //   - updatedAt: string (required, UTC ISO timestamp)
+    //   - updatedBy: string | null (optional)
+    //
     // Collection: mcpTokens
     // Document ID: {tokenHash} (SHA-256 hex, ^[a-f0-9]{64}$)
     // Create + Read/Delete by owner (updates forbidden)
@@ -274,6 +365,33 @@ service cloud.firestore {
         allow update: if isOwner(uid) &&
           isValidProject(request.resource.data, projectId) &&
           areImmutableFieldsUnchanged(['id', 'createdAt']);
+      }
+
+      // Reflect v1 stores: read-only for the signed-in owner; writes happen
+      // strictly through the MCP server's service account (bypasses rules).
+      match /journal/{journalId} {
+        allow read: if isOwner(uid);
+        allow create, update, delete: if false;
+      }
+
+      match /reviews/{reviewId} {
+        allow read: if isOwner(uid);
+        allow create, update, delete: if false;
+      }
+
+      match /profile_facts/{factId} {
+        allow read: if isOwner(uid);
+        allow create, update, delete: if false;
+      }
+
+      match /principles/{principleId} {
+        allow read: if isOwner(uid);
+        allow create, update, delete: if false;
+      }
+
+      match /profile/{docId} {
+        allow read: if isOwner(uid) && docId == 'summary';
+        allow create, update, delete: if false;
       }
     }
 

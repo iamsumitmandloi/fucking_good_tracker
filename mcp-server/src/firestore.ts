@@ -57,13 +57,159 @@ export interface FirestoreProjectDoc {
   updatedAt: string;
 }
 
+export interface FirestoreUserProfileDoc {
+  id?: string;
+  cigBudget?: number | null;
+  proteinTargetG?: number | null;
+  targetDate?: string | null;
+}
+
+export type JournalInputKind = 'chat' | 'text' | 'voice';
+export type ProposedEventStatus = 'pending' | 'logged' | 'dropped';
+
+export interface JournalTurn {
+  role: string;
+  text: string;
+  time?: string | null;
+}
+
+export interface JournalPlan {
+  when: string;
+  then: string;
+}
+
+export interface JournalProposedEvent {
+  text: string;
+  status: ProposedEventStatus;
+  eventId?: string | null;
+}
+
+export interface FirestoreJournalDoc {
+  id: string;
+  date: string;
+  startedAt: string;
+  endedAt: string;
+  input: JournalInputKind;
+  app: string;
+  transcript: JournalTurn[];
+  summary: string;
+  quotes: string[];
+  plan?: JournalPlan | null;
+  mood?: number | null;
+  topics: string[];
+  proposedEvents: JournalProposedEvent[];
+  lens?: string | null;
+  note?: string | null;
+  cdEventId?: string | null;
+  requestId?: string | null;
+  createdAt: string;
+  editedAt: string;
+}
+
+export type ReviewLevel =
+  | 'daily'
+  | 'weekly'
+  | 'biweekly'
+  | 'monthly'
+  | 'quarterly'
+  | 'halfyearly'
+  | 'yearly';
+
+export interface ReviewSection {
+  label: string;
+  text: string;
+}
+
+export interface ReviewInputs {
+  eventCount: number;
+  journalIds: string[];
+  lowerReviewIds: string[];
+  note?: string | null;
+}
+
+export interface FirestoreReviewDoc {
+  id: string;
+  level: ReviewLevel;
+  periodStart: string;
+  periodEnd: string;
+  writtenAt: string;
+  writtenBy: string;
+  body: string;
+  sections?: ReviewSection[] | null;
+  numbers?: Record<string, unknown> | null;
+  oneThing: string;
+  hasJournal: boolean;
+  inputs: ReviewInputs;
+  migratedFromSheet?: boolean;
+  createdAt: string;
+  editedAt: string;
+}
+
+export type ProfileFactSection =
+  | 'goals'
+  | 'values'
+  | 'people'
+  | 'triggers'
+  | 'what_helps'
+  | 'strengths'
+  | 'limits'
+  | 'patterns';
+
+export type ProfileFactKind = 'stated' | 'inferred';
+export type ProfileFactStatus = 'proposed' | 'confirmed' | 'retired';
+
+export interface FactSource {
+  type: 'yap' | 'review' | 'chat' | 'user';
+  id?: string | null;
+  date: string;
+  label?: string | null;
+}
+
+export interface FirestoreProfileFactDoc {
+  id: string;
+  section: ProfileFactSection;
+  text: string;
+  kind: ProfileFactKind;
+  status: ProfileFactStatus;
+  source: FactSource;
+  createdAt: string;
+  confirmedAt?: string | null;
+  lastSeenAt?: string | null;
+  validFrom?: string | null;
+  validTo?: string | null;
+  supersededBy?: string | null;
+  retiredReason?: string | null;
+  evidence: string[];
+  timesSeen: number;
+  editedAt?: string | null;
+}
+
+export interface FirestorePrincipleDoc {
+  id: string;
+  text: string;
+  source: FactSource;
+  createdAt: string;
+  editedAt?: string | null;
+}
+
+export interface FirestoreProfileSummaryDoc {
+  id: string;
+  text: string;
+  factCount: number;
+  factIds?: string[];
+  updatedAt: string;
+  updatedBy?: string | null;
+}
+
 type FsVal =
   | { stringValue: string }
   | { integerValue: string }
   | { doubleValue: number }
   | { booleanValue: boolean }
   | { nullValue: null }
-  | { timestampValue: string };
+  | { timestampValue: string }
+  | { arrayValue: { values?: FsVal[] } }
+  | { mapValue: { fields?: Record<string, FsVal> } };
 
 interface FsDoc {
   name?: string;
@@ -165,10 +311,18 @@ function encodeVal(v: unknown): FsVal {
       ? { integerValue: String(v) }
       : { doubleValue: v };
   }
+  if (Array.isArray(v)) {
+    return { arrayValue: { values: v.map(encodeVal) } };
+  }
+  if (typeof v === 'object') {
+    return {
+      mapValue: { fields: encodeFields(v as Record<string, unknown>) },
+    };
+  }
   return { stringValue: String(v) };
 }
 
-function encodeFields(obj: Record<string, unknown>): Record<string, FsVal> {
+export function encodeFields(obj: Record<string, unknown>): Record<string, FsVal> {
   const fields: Record<string, FsVal> = {};
   for (const [k, v] of Object.entries(obj)) {
     if (v !== undefined) fields[k] = encodeVal(v);
@@ -184,10 +338,20 @@ function decodeVal(v: FsVal | undefined): unknown {
   if ('booleanValue' in v) return v.booleanValue;
   if ('timestampValue' in v) return v.timestampValue;
   if ('nullValue' in v) return null;
+  if ('arrayValue' in v) {
+    return (v.arrayValue.values ?? []).map((item) => decodeVal(item));
+  }
+  if ('mapValue' in v) {
+    const out: Record<string, unknown> = {};
+    for (const [k, fv] of Object.entries(v.mapValue.fields ?? {})) {
+      out[k] = decodeVal(fv);
+    }
+    return out;
+  }
   return undefined;
 }
 
-function decodeDoc<T>(doc: FsDoc): T {
+export function decodeDoc<T>(doc: FsDoc): T {
   const out: Record<string, unknown> = {};
   if (doc.fields) {
     for (const [k, v] of Object.entries(doc.fields)) {
@@ -238,28 +402,88 @@ export class FirestoreClient {
     return data.uid ?? null;
   }
 
-  async listEvents(uid: string): Promise<FirestoreEventDoc[]> {
-    const out: FirestoreEventDoc[] = [];
+  private async listCollection<T>(
+    uid: string,
+    collection: string,
+    throwOnError = false,
+  ): Promise<T[]> {
+    const out: T[] = [];
     let pageToken: string | undefined;
     const hdrs = await this.headers();
     do {
-      const url = new URL(`${this.baseUrl}/users/${uid}/events`);
+      const url = new URL(`${this.baseUrl}/users/${uid}/${collection}`);
       url.searchParams.set('pageSize', '500');
       if (pageToken) url.searchParams.set('pageToken', pageToken);
       const res = await fetch(url.toString(), { headers: hdrs });
       if (!res.ok) {
-        throw new Error(`Firestore listEvents ${res.status}: ${await res.text()}`);
+        if (throwOnError) {
+          throw new Error(
+            `Firestore ${collection} list ${res.status}: ${await res.text()}`,
+          );
+        }
+        return out;
       }
       const json = (await res.json()) as {
         documents?: FsDoc[];
         nextPageToken?: string;
       };
-      for (const doc of json.documents ?? []) {
-        out.push(decodeDoc<FirestoreEventDoc>(doc));
+      for (const d of json.documents ?? []) {
+        out.push(decodeDoc<T>(d));
       }
       pageToken = json.nextPageToken;
     } while (pageToken);
     return out;
+  }
+
+  private async getDoc<T>(relativePath: string): Promise<T | null> {
+    const res = await fetch(`${this.baseUrl}/${relativePath}`, {
+      headers: await this.headers(),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(
+        `Firestore get ${relativePath} ${res.status}: ${await res.text()}`,
+      );
+    }
+    return decodeDoc<T>((await res.json()) as FsDoc);
+  }
+
+  private async patchDoc(
+    relativePath: string,
+    data: Record<string, unknown>,
+    label: string,
+  ): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/${relativePath}`, {
+      method: 'PATCH',
+      headers: await this.headers(),
+      body: JSON.stringify({ fields: encodeFields(data) }),
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Firestore ${label} write ${res.status}: ${await res.text()}`,
+      );
+    }
+  }
+
+  private async deleteDoc(relativePath: string, label: string): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/${relativePath}`, {
+      method: 'DELETE',
+      headers: await this.headers(),
+    });
+    if (res.status === 404) return;
+    if (!res.ok) {
+      throw new Error(
+        `Firestore ${label} delete ${res.status}: ${await res.text()}`,
+      );
+    }
+  }
+
+  async getUserProfile(uid: string): Promise<FirestoreUserProfileDoc | null> {
+    return this.getDoc<FirestoreUserProfileDoc>(`users/${uid}`);
+  }
+
+  async listEvents(uid: string): Promise<FirestoreEventDoc[]> {
+    return this.listCollection<FirestoreEventDoc>(uid, 'events', true);
   }
 
   async createEventsIdempotent(
@@ -295,85 +519,113 @@ export class FirestoreClient {
   }
 
   async listCommitments(uid: string): Promise<FirestoreCommitmentDoc[]> {
-    const out: FirestoreCommitmentDoc[] = [];
-    let pageToken: string | undefined;
-    const hdrs = await this.headers();
-    do {
-      const url = new URL(`${this.baseUrl}/users/${uid}/commitments`);
-      url.searchParams.set('pageSize', '500');
-      if (pageToken) url.searchParams.set('pageToken', pageToken);
-      const res = await fetch(url.toString(), { headers: hdrs });
-      if (!res.ok) return out;
-      const json = (await res.json()) as {
-        documents?: FsDoc[];
-        nextPageToken?: string;
-      };
-      for (const d of json.documents ?? []) {
-        out.push(decodeDoc<FirestoreCommitmentDoc>(d));
-      }
-      pageToken = json.nextPageToken;
-    } while (pageToken);
-    return out;
+    return this.listCollection<FirestoreCommitmentDoc>(uid, 'commitments');
   }
 
   async saveCommitment(
     uid: string,
     c: FirestoreCommitmentDoc,
   ): Promise<void> {
-    const res = await fetch(
-      `${this.baseUrl}/users/${uid}/commitments/${encodeURIComponent(c.id)}`,
-      {
-        method: 'PATCH',
-        headers: await this.headers(),
-        body: JSON.stringify({
-          fields: encodeFields(c as unknown as Record<string, unknown>),
-        }),
-      },
+    await this.patchDoc(
+      `users/${uid}/commitments/${encodeURIComponent(c.id)}`,
+      c as unknown as Record<string, unknown>,
+      'commitment',
     );
-    if (!res.ok) {
-      throw new Error(
-        `Firestore commitment write ${res.status}: ${await res.text()}`,
-      );
-    }
   }
 
   async listProjects(uid: string): Promise<FirestoreProjectDoc[]> {
-    const out: FirestoreProjectDoc[] = [];
-    let pageToken: string | undefined;
-    const hdrs = await this.headers();
-    do {
-      const url = new URL(`${this.baseUrl}/users/${uid}/projects`);
-      url.searchParams.set('pageSize', '500');
-      if (pageToken) url.searchParams.set('pageToken', pageToken);
-      const res = await fetch(url.toString(), { headers: hdrs });
-      if (!res.ok) return out;
-      const json = (await res.json()) as {
-        documents?: FsDoc[];
-        nextPageToken?: string;
-      };
-      for (const d of json.documents ?? []) {
-        out.push(decodeDoc<FirestoreProjectDoc>(d));
-      }
-      pageToken = json.nextPageToken;
-    } while (pageToken);
-    return out;
+    return this.listCollection<FirestoreProjectDoc>(uid, 'projects');
   }
 
   async saveProject(uid: string, p: FirestoreProjectDoc): Promise<void> {
-    const res = await fetch(
-      `${this.baseUrl}/users/${uid}/projects/${encodeURIComponent(p.id)}`,
-      {
-        method: 'PATCH',
-        headers: await this.headers(),
-        body: JSON.stringify({
-          fields: encodeFields(p as unknown as Record<string, unknown>),
-        }),
-      },
+    await this.patchDoc(
+      `users/${uid}/projects/${encodeURIComponent(p.id)}`,
+      p as unknown as Record<string, unknown>,
+      'project',
     );
-    if (!res.ok) {
-      throw new Error(
-        `Firestore project write ${res.status}: ${await res.text()}`,
-      );
-    }
+  }
+
+  async listJournals(uid: string): Promise<FirestoreJournalDoc[]> {
+    return this.listCollection<FirestoreJournalDoc>(uid, 'journal');
+  }
+
+  async saveJournal(uid: string, j: FirestoreJournalDoc): Promise<void> {
+    await this.patchDoc(
+      `users/${uid}/journal/${encodeURIComponent(j.id)}`,
+      j as unknown as Record<string, unknown>,
+      'journal',
+    );
+  }
+
+  async deleteJournal(uid: string, id: string): Promise<void> {
+    await this.deleteDoc(
+      `users/${uid}/journal/${encodeURIComponent(id)}`,
+      'journal',
+    );
+  }
+
+  async listReviews(uid: string): Promise<FirestoreReviewDoc[]> {
+    return this.listCollection<FirestoreReviewDoc>(uid, 'reviews');
+  }
+
+  async saveReview(uid: string, r: FirestoreReviewDoc): Promise<void> {
+    await this.patchDoc(
+      `users/${uid}/reviews/${encodeURIComponent(r.id)}`,
+      r as unknown as Record<string, unknown>,
+      'review',
+    );
+  }
+
+  async listProfileFacts(uid: string): Promise<FirestoreProfileFactDoc[]> {
+    return this.listCollection<FirestoreProfileFactDoc>(uid, 'profile_facts');
+  }
+
+  async saveProfileFact(
+    uid: string,
+    f: FirestoreProfileFactDoc,
+  ): Promise<void> {
+    await this.patchDoc(
+      `users/${uid}/profile_facts/${encodeURIComponent(f.id)}`,
+      f as unknown as Record<string, unknown>,
+      'profile_fact',
+    );
+  }
+
+  async deleteProfileFact(uid: string, id: string): Promise<void> {
+    await this.deleteDoc(
+      `users/${uid}/profile_facts/${encodeURIComponent(id)}`,
+      'profile_fact',
+    );
+  }
+
+  async listPrinciples(uid: string): Promise<FirestorePrincipleDoc[]> {
+    return this.listCollection<FirestorePrincipleDoc>(uid, 'principles');
+  }
+
+  async savePrinciple(uid: string, p: FirestorePrincipleDoc): Promise<void> {
+    await this.patchDoc(
+      `users/${uid}/principles/${encodeURIComponent(p.id)}`,
+      p as unknown as Record<string, unknown>,
+      'principle',
+    );
+  }
+
+  async getProfileSummary(
+    uid: string,
+  ): Promise<FirestoreProfileSummaryDoc | null> {
+    return this.getDoc<FirestoreProfileSummaryDoc>(
+      `users/${uid}/profile/summary`,
+    );
+  }
+
+  async saveProfileSummary(
+    uid: string,
+    s: FirestoreProfileSummaryDoc,
+  ): Promise<void> {
+    await this.patchDoc(
+      `users/${uid}/profile/summary`,
+      s as unknown as Record<string, unknown>,
+      'profile_summary',
+    );
   }
 }

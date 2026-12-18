@@ -8,9 +8,13 @@ import 'package:starting_again/data/firebase/auth_repository.dart';
 import 'package:starting_again/data/repo/events_repository.dart';
 import 'package:starting_again/data/repo/mcp_token_repository.dart';
 import 'package:starting_again/data/repo/projects_repository.dart';
+import 'package:starting_again/data/repo/reflect_repository.dart';
 import 'package:starting_again/data/repo/settings_repository.dart';
 import 'package:starting_again/domain/event.dart';
+import 'package:starting_again/domain/journal.dart';
+import 'package:starting_again/domain/profile_fact.dart';
 import 'package:starting_again/domain/project.dart';
+import 'package:starting_again/domain/review.dart';
 
 ThemeData testTheme() => buildTheme(display: (s) => s, body: (s) => s);
 
@@ -20,6 +24,7 @@ class TestAppHarness {
     required this.authStore,
     required this.eventsStore,
     required this.projectsStore,
+    required this.reflectStore,
     required this.settingsStore,
     required this.mcpTokenStore,
   });
@@ -28,6 +33,7 @@ class TestAppHarness {
   final InMemoryAuthStore authStore;
   final InMemoryEventsStore eventsStore;
   final InMemoryProjectsStore projectsStore;
+  final InMemoryReflectStore reflectStore;
   final InMemorySettingsStore settingsStore;
   final InMemoryMcpTokenStore mcpTokenStore;
 
@@ -41,12 +47,23 @@ class TestAppHarness {
     AuthUser? user = defaultUser,
     List<Event> events = const [],
     List<Project> projects = const [],
+    List<JournalEntry> journals = const [],
+    List<Review> reviews = const [],
+    List<ProfileFact> profileFacts = const [],
+    List<Principle> principles = const [],
+    ProfileSummary? profileSummary,
     Clock? clock,
   }) {
     final authStore = InMemoryAuthStore(initialUser: user);
     final uid = user?.uid ?? defaultUser.uid;
     final eventsStore = InMemoryEventsStore({uid: events});
     final projectsStore = InMemoryProjectsStore({uid: projects});
+    final reflectStore = InMemoryReflectStore()
+      ..setJournals(uid, journals)
+      ..setReviews(uid, reviews)
+      ..setProfileFacts(uid, profileFacts)
+      ..setPrinciples(uid, principles)
+      ..setProfileSummary(uid, profileSummary);
     final settingsStore = InMemorySettingsStore();
     final mcpTokenStore = InMemoryMcpTokenStore();
     final deps = AppDeps.create(
@@ -54,6 +71,7 @@ class TestAppHarness {
       authStore: authStore,
       eventsStore: eventsStore,
       projectsStore: projectsStore,
+      reflectStore: reflectStore,
       settingsStore: settingsStore,
       mcpTokenStore: mcpTokenStore,
     );
@@ -62,6 +80,7 @@ class TestAppHarness {
       authStore: authStore,
       eventsStore: eventsStore,
       projectsStore: projectsStore,
+      reflectStore: reflectStore,
       settingsStore: settingsStore,
       mcpTokenStore: mcpTokenStore,
     );
@@ -94,6 +113,7 @@ class TestAppHarness {
     authStore.dispose();
     eventsStore.dispose();
     projectsStore.dispose();
+    reflectStore.dispose();
     settingsStore.dispose();
     mcpTokenStore.dispose();
   }

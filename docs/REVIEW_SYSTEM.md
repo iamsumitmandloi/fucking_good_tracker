@@ -60,8 +60,3 @@ Use this block for every review level, then add the level-specific line.
 - **Bi-weekly:** Ask whether the two weeks moved in the same direction or whether one week was an outlier.
 - **Monthly:** Compare week to week inside the month. Is anything trending, not just fluctuating?
 - **Quarterly / half-yearly / yearly:** Look for slow trends the monthlies cannot see: weight direction, baseline cig level, spending baseline, study consistency. State whether the one-change loop is actually working.
-
-## Observed so far (11–21 Nov)
-
-- Days with ≤6 h sleep window averaged ~8.5 cigarettes; days with ≥7 h averaged ~6. Exceptions: 14–16 Nov were low-sleep days with 4–6 cigarettes. Correlation only.
-- Study Sessions tab is empty: the study habit has no data yet.

@@ -9,6 +9,7 @@ import 'package:starting_again/domain/viewer/day_view.dart';
 import 'package:starting_again/features/auth/sign_in_screen.dart';
 import 'package:starting_again/features/viewer/day/day_screen.dart';
 import 'package:starting_again/features/viewer/overview/overview_screen.dart';
+import 'package:starting_again/features/viewer/reflect/reflect_screen.dart';
 import 'package:starting_again/features/viewer/sleep/sleep_screen.dart';
 import 'package:starting_again/features/viewer/widgets/day_ribbon.dart';
 
@@ -98,7 +99,7 @@ void main() {
       expect(startLocation(720), '/overview');
     });
 
-    testWidgets('desktop 1280x900 opens Overview with 9 rail screens', (
+    testWidgets('desktop 1280x900 opens Overview with 10 rail screens', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1280, 900);
@@ -118,6 +119,7 @@ void main() {
         'Body',
         'Work & study',
         'Notes & energy',
+        'Reflect',
         'Settings',
       ]) {
         expect(find.text(label), findsWidgets);
@@ -126,7 +128,7 @@ void main() {
     });
 
     testWidgets(
-      'phone 390x844 opens Day with 5 bottom items and More -> Sleep',
+      'phone 390x844 opens Day with 5 bottom items and More -> Reflect & Sleep',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1.0;
@@ -149,6 +151,18 @@ void main() {
             findsOneWidget,
           );
         }
+        expect(
+          find.descendant(of: bottom, matching: find.text('Reflect')),
+          findsNothing,
+        );
+        await tester.tap(
+          find.descendant(of: bottom, matching: find.text('More')),
+        );
+        await h.settle(tester);
+        await tester.tap(find.text('Reflect'));
+        await h.settle(tester);
+        expect(find.byType(ReflectScreen), findsOneWidget);
+
         await tester.tap(
           find.descendant(of: bottom, matching: find.text('More')),
         );
@@ -213,6 +227,11 @@ void main() {
           }
           await h.settle(tester);
         }
+        await tester.tap(find.text('More').last);
+        await h.settle(tester);
+        await tester.tap(find.text('Reflect'));
+        await h.settle(tester);
+        expect(tester.takeException(), isNull, reason: '/reflect phone');
         await h.dispose(tester);
       },
     );
@@ -244,13 +263,16 @@ void main() {
             expect(tester.takeException(), isNull, reason: '$label $pk');
           }
         }
+        await tester.tap(find.text('Reflect').first);
+        await h.settle(tester);
+        expect(tester.takeException(), isNull, reason: 'Reflect desktop');
         await h.dispose(tester);
       },
     );
   });
 
   testWidgets(
-    'Pure viewer shell: 9 screens and zero in-app write entry points',
+    'Pure viewer shell: 10 screens and zero in-app write entry points',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -277,6 +299,7 @@ void main() {
         'Body',
         'Work & study',
         'Notes & energy',
+        'Reflect',
       ]) {
         expect(find.text(t), findsWidgets);
       }
@@ -292,6 +315,7 @@ void main() {
         'Body',
         'Work & study',
         'Notes & energy',
+        'Reflect',
       ]) {
         await tester.tap(find.text(t).first);
         await h.settle(tester);

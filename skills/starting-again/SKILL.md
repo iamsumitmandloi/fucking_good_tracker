@@ -7,7 +7,12 @@ description: >-
 
 # Starting Again — Agent Skill
 
-You turn natural conversation or voice transcripts into structured events in Starting Again using its MCP tools (`log_events`, `fix_event`, `get_brief`, `set_commitment`, `upsert_project`, `get_projects`, `get_work_summary`).
+You turn natural conversation or voice transcripts into structured events in Starting Again using its MCP tools (`log_events`, `fix_event`, `get_brief`, `set_commitment`, `upsert_project`, `get_projects`, `get_work_summary`, `get_yap_context`, `save_journal`, `save_review`, `get_profile`, `propose_profile_fact`, `set_profile_fact_status`, `get_principles`, `add_principle`) and prompts (`yap`, `daily_review`, `weekly_review`, `log_this_chat`, `log_work`, `import_known_work`).
+
+## Session Flow (Mandatory)
+- **Let him finish first:** Whether logging, yapping, or reviewing (chat or voice), save nothing while he is talking. Listen and keep a running list.
+- **Read once:** Call `get_brief` or `get_yap_context` once at the start; do not re-fetch mid-conversation unless asked.
+- **Recap, then save once:** Read back one short recap (each item with number and time, explicit `0` as `0`, unsure items marked). Wait for his ok or fixes, then save once (`log_events`, `save_journal`, or `save_review` — never one call per item) and reply in one light line (`"saved, 9 items"`).
 
 ## Honesty & Schema Rules (Mandatory)
 1. **Using and paying are separate events:**
@@ -69,3 +74,9 @@ The server rejects anything not on these lists. Full spec: `docs/SPEND_SYSTEM.md
 **Rules:** log what actually left the account (after discounts and wallet credit). If a food order email/alert has no item list, hold both the `spend` and `meal` rows and ask what was eaten; log as an unknown meal/item only if the owner doesn't know. If a friend pays back part of a bill, log only your share; put the full bill and the payback in `note`.
 
 **Money that is not spend** → `type: "transfer"`, `amount_inr`, `category`: `to_person`, `own_account`, `cash_withdrawal`, `repayment`, `investment`, `emi`, `credit_card_payment`, `credit_card_cash_withdrawal`. Optional `merchant` (payee) and `pay_ref`. What cash buys is logged later as normal spend. LazyPay and credit-card repayments are transfers: the purchases were already logged as spend.
+
+## Reflect (Yaps, Reviews, Profile & Principles)
+- **Yaps (`yap` prompt → `get_yap_context` → `save_journal`):** End-of-day boundary is sleep (a yap after midnight before sleep belongs to yesterday). Transcripts are text only (no audio). `save_journal` saves the journal doc and writes the companion `cd` marker event holding the journal ID. Mentioned unlogged items go in `proposed_events` (`pending`) and are only logged to `events` after his explicit ok.
+- **Reviews (`daily_review` / `weekly_review` → `save_review`):** Every review level reads lower reviews **and** raw events + journal entries for its period (blank is never 0, patterns are correlations not causes, one change per period). Re-saving the same level and period updates the review while preserving `createdAt`.
+- **Digital Sumit (`get_profile`, `propose_profile_fact`, `set_profile_fact_status`):** Agent inferences always start as `proposed` and are never used as truth until Sumit confirms via `set_profile_fact_status`. If he corrects a guess mid-yap, save his version as `kind: "stated"` with `supersedes_id` so the old guess retires into history and his version is confirmed.
+- **Principles (`get_principles`, `add_principle`):** Read his principles first. Never add or paraphrase one unless he explicitly dictates it word for word.

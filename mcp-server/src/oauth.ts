@@ -180,7 +180,7 @@ async function validateClientRedirect(
   return isTrustedStaticRedirect(redirectUri);
 }
 
-async function verifyFirebaseIdToken(
+export async function verifyFirebaseIdToken(
   webApiKey: string,
   idToken: string,
 ): Promise<string | null> {

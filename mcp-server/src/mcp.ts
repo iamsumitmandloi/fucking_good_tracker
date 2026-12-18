@@ -1,8 +1,31 @@
 import type {
   FirestoreCommitmentDoc,
   FirestoreEventDoc,
+  FirestoreJournalDoc,
+  FirestorePrincipleDoc,
+  FirestoreProfileFactDoc,
+  FirestoreProfileSummaryDoc,
   FirestoreProjectDoc,
+  FirestoreReviewDoc,
+  FirestoreUserProfileDoc,
 } from './firestore.ts';
+import {
+  FACT_KINDS,
+  FACT_SECTIONS,
+  FACT_STATUSES,
+  JOURNAL_INPUTS,
+  PROPOSED_EVENT_STATUSES,
+  REVIEW_LEVELS,
+  SERVER_INSTRUCTIONS,
+  YAP_LISTENER_PROMPT,
+  buildDailyReviewPrompt,
+  buildYapContext,
+  normalizeFactStatusUpdate,
+  normalizeJournalArgs,
+  normalizePrincipleArgs,
+  normalizeProposeFactArgs,
+  normalizeReviewArgs,
+} from './reflect.ts';
 import {
   BUCKETS,
   CHANNELS,
@@ -86,6 +109,7 @@ export const PROJECT_KINDS = new Set(['office', 'personal']);
 export const PROJECT_STATUSES = new Set(['active', 'paused', 'shipped']);
 
 export interface TrackerBackend {
+  getUserProfile(uid: string): Promise<FirestoreUserProfileDoc | null>;
   listEvents(uid: string): Promise<FirestoreEventDoc[]>;
   createEventsIdempotent(
     uid: string,
@@ -95,6 +119,16 @@ export interface TrackerBackend {
   saveCommitment(uid: string, c: FirestoreCommitmentDoc): Promise<void>;
   listProjects(uid: string): Promise<FirestoreProjectDoc[]>;
   saveProject(uid: string, p: FirestoreProjectDoc): Promise<void>;
+  listJournals(uid: string): Promise<FirestoreJournalDoc[]>;
+  saveJournal(uid: string, j: FirestoreJournalDoc): Promise<void>;
+  listReviews(uid: string): Promise<FirestoreReviewDoc[]>;
+  saveReview(uid: string, r: FirestoreReviewDoc): Promise<void>;
+  listProfileFacts(uid: string): Promise<FirestoreProfileFactDoc[]>;
+  saveProfileFact(uid: string, f: FirestoreProfileFactDoc): Promise<void>;
+  listPrinciples(uid: string): Promise<FirestorePrincipleDoc[]>;
+  savePrinciple(uid: string, p: FirestorePrincipleDoc): Promise<void>;
+  getProfileSummary(uid: string): Promise<FirestoreProfileSummaryDoc | null>;
+  saveProfileSummary(uid: string, s: FirestoreProfileSummaryDoc): Promise<void>;
 }
 
 interface RawEventInput {
@@ -366,7 +400,7 @@ const TOOLS = [
   {
     name: 'log_events',
     description:
-      'Log one or more structured events from the user conversation. Separate activity and spend rows (amount_inr only on spend/transfer). Plans are never events. Missing fields stay null; mark guesses approx=true. Types: sleep (overnight night sleep only: time=bedtime, end_time=wake, qty=hours), nap (daytime sleep: date=nap date, time=start, end_time=wake, qty=hours; separate from night sleep), drink (non-tea/coffee drinks), commute (label=mode, e.g. rapido_car/bus/auto; pair with a spend row category=transport.ride or transport.public), cd (private; qty=1, no label), screen_time (qty=minutes, label=app), job_action (label=applied/called/interview/followup/offer, note=company), transfer (money that is not spend: to_person, own_account, cash_withdrawal, repayment, investment, emi, credit_card_payment, credit_card_cash_withdrawal). Spend: category from the fixed list; a charge covering several categories becomes one row per category with one order_ref (fees and tips get their own fees_tips row); only daily-burn rows have bucket flex.',
+      'Call once, at the end, after reading back a short recap and getting his ok. Log one or more structured events from the user conversation. Separate activity and spend rows (amount_inr only on spend/transfer). Plans are never events. Missing fields stay null; mark guesses approx=true. Types: sleep (overnight night sleep only: time=bedtime, end_time=wake, qty=hours), nap (daytime sleep: date=nap date, time=start, end_time=wake, qty=hours; separate from night sleep), drink (non-tea/coffee drinks), commute (label=mode, e.g. rapido_car/bus/auto; pair with a spend row category=transport.ride or transport.public), cd (private; qty=1, no label), screen_time (qty=minutes, label=app), job_action (label=applied/called/interview/followup/offer, note=company), transfer (money that is not spend: to_person, own_account, cash_withdrawal, repayment, investment, emi, credit_card_payment, credit_card_cash_withdrawal). Spend: category from the fixed list; a charge covering several categories becomes one row per category with one order_ref (fees and tips get their own fees_tips row); only daily-burn rows have bucket flex.',
     inputSchema: {
       type: 'object',
       required: ['request_id', 'events'],
@@ -561,6 +595,225 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'get_yap_context',
+    description:
+      'Read once at the start of a yap or daily review. Returns today so far (zeros as 0, missing as null), yesterday’s plan, last 7 daily reviews, open threads, last 3 yap summaries, confirmed profile facts (up to 30, excluding proposed/retired), and all principles.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: {
+          type: 'string',
+          description: 'IST yyyy-MM-dd date the yap/review is about (defaults to IST today).',
+        },
+      },
+    },
+  },
+  {
+    name: 'save_journal',
+    description:
+      'Call once, at the end, after reading back a short summary/recap and getting his ok. Saves a text-only journal entry (no audio) and writes the companion cd marker event holding the journal id.',
+    inputSchema: {
+      type: 'object',
+      required: ['date', 'summary'],
+      properties: {
+        request_id: { type: 'string', description: 'Unique idempotency key so retries never duplicate.' },
+        id: { type: 'string', description: 'Optional existing journal id when editing.' },
+        date: { type: 'string', description: 'yyyy-MM-dd IST day this yap is about (after midnight pre-sleep belongs to yesterday).' },
+        started_at: { type: 'string', description: 'UTC ISO timestamp' },
+        ended_at: { type: 'string', description: 'UTC ISO timestamp' },
+        input: { type: 'string', enum: Array.from(JOURNAL_INPUTS) },
+        app: { type: 'string', description: 'App name (e.g. claude, chatgpt, codex).' },
+        transcript: {
+          type: 'array',
+          description: 'Text-only turns [{role, text, time?}]. No audio.',
+          items: {
+            type: 'object',
+            required: ['role', 'text'],
+            properties: {
+              role: { type: 'string' },
+              text: { type: 'string' },
+              time: { type: ['string', 'null'] },
+            },
+          },
+        },
+        summary: { type: 'string', description: '3 to 5 lines, his words where possible.' },
+        quotes: { type: 'array', items: { type: 'string' } },
+        plan: {
+          type: ['object', 'null'],
+          properties: {
+            when: { type: 'string' },
+            then: { type: 'string' },
+          },
+        },
+        mood: { type: ['number', 'null'], minimum: 1, maximum: 9 },
+        topics: { type: 'array', items: { type: 'string' } },
+        proposed_events: {
+          type: 'array',
+          description: 'Unlogged things mentioned during the yap.',
+          items: {
+            type: 'object',
+            required: ['text'],
+            properties: {
+              text: { type: 'string' },
+              status: { type: 'string', enum: Array.from(PROPOSED_EVENT_STATUSES) },
+              event_id: { type: ['string', 'null'] },
+            },
+          },
+        },
+        lens: { type: ['string', 'null'] },
+        note: { type: ['string', 'null'] },
+      },
+    },
+  },
+  {
+    name: 'save_review',
+    description:
+      'Call once, at the end, after reading lower reviews + raw events + journals (and getting his ok). Saves or edits a review at any level (daily through yearly), keeping createdAt and updating editedAt.',
+    inputSchema: {
+      type: 'object',
+      required: ['level', 'body', 'one_thing'],
+      properties: {
+        id: { type: 'string' },
+        level: { type: 'string', enum: Array.from(REVIEW_LEVELS) },
+        period: {
+          type: 'object',
+          properties: {
+            start: { type: 'string', description: 'yyyy-MM-dd (IST)' },
+            end: { type: 'string', description: 'yyyy-MM-dd (IST)' },
+          },
+        },
+        period_start: { type: 'string', description: 'yyyy-MM-dd (IST)' },
+        period_end: { type: 'string', description: 'yyyy-MM-dd (IST)' },
+        body: { type: 'string' },
+        one_thing: { type: 'string' },
+        written_at: { type: 'string' },
+        written_by: { type: 'string' },
+        has_journal: { type: 'boolean' },
+        sections: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['label', 'text'],
+            properties: {
+              label: { type: 'string' },
+              text: { type: 'string' },
+            },
+          },
+        },
+        numbers: { type: ['object', 'null'] },
+        inputs: {
+          type: 'object',
+          properties: {
+            event_count: { type: 'number' },
+            journal_ids: { type: 'array', items: { type: 'string' } },
+            lower_review_ids: { type: 'array', items: { type: 'string' } },
+            note: { type: ['string', 'null'] },
+          },
+        },
+        migrated_from_sheet: { type: 'boolean' },
+        profile_summary: {
+          type: 'string',
+          description: 'Optional: during monthly reviews, rewrite profile/summary from confirmed facts only.',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_profile',
+    description:
+      'Read Digital Sumit profile facts and summary. Defaults to confirmed facts only; pass status="proposed", "retired", or "all" when reviewing guesses or history.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: [...Array.from(FACT_STATUSES), 'all'] },
+        section: { type: 'string', enum: Array.from(FACT_SECTIONS) },
+        include_summary: { type: 'boolean', default: true },
+      },
+    },
+  },
+  {
+    name: 'propose_profile_fact',
+    description:
+      'Propose a Digital Sumit profile fact. Agent guesses always start as status="proposed". Only user-stated corrections (kind="stated" with supersedes_id or confirmed_by_user=true) may save as confirmed.',
+    inputSchema: {
+      type: 'object',
+      required: ['section', 'text'],
+      properties: {
+        id: { type: 'string' },
+        section: { type: 'string', enum: Array.from(FACT_SECTIONS) },
+        text: { type: 'string', description: 'One concise line.' },
+        kind: { type: 'string', enum: Array.from(FACT_KINDS) },
+        source: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['yap', 'review', 'chat', 'user'] },
+            id: { type: ['string', 'null'] },
+            date: { type: 'string', description: 'yyyy-MM-dd (IST)' },
+            label: { type: ['string', 'null'] },
+          },
+        },
+        source_type: { type: 'string', enum: ['yap', 'review', 'chat', 'user'] },
+        source_id: { type: ['string', 'null'] },
+        source_date: { type: 'string' },
+        evidence: { type: 'array', items: { type: 'string' } },
+        valid_from: { type: 'string' },
+        supersedes_id: {
+          type: 'string',
+          description: 'Optional existing fact id corrected by Sumit; retires the old fact and links both.',
+        },
+        confirmed_by_user: {
+          type: 'boolean',
+          description: 'Only valid when kind="stated" and Sumit explicitly confirmed or corrected it.',
+        },
+      },
+    },
+  },
+  {
+    name: 'set_profile_fact_status',
+    description:
+      'Confirm or retire a Digital Sumit profile fact after Sumit explicitly answers yes/no/update.',
+    inputSchema: {
+      type: 'object',
+      required: ['id', 'status'],
+      properties: {
+        id: { type: 'string' },
+        status: { type: 'string', enum: ['confirmed', 'retired'] },
+        retired_reason: { type: ['string', 'null'] },
+        superseded_by: { type: ['string', 'null'] },
+        text: { type: 'string', description: 'Optional updated wording if Sumit edited it while confirming.' },
+      },
+    },
+  },
+  {
+    name: 'get_principles',
+    description: 'Read Sumit’s principles page in full.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'add_principle',
+    description:
+      'Save a belief to Sumit’s principles page ONLY when he explicitly dictates it, kept word for word.',
+    inputSchema: {
+      type: 'object',
+      required: ['text'],
+      properties: {
+        id: { type: 'string' },
+        text: { type: 'string', description: 'Exact dictated words, never paraphrased.' },
+        source: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['yap', 'chat', 'user'] },
+            id: { type: ['string', 'null'] },
+            date: { type: 'string' },
+          },
+        },
+        source_type: { type: 'string', enum: ['yap', 'chat', 'user'] },
+        source_id: { type: ['string', 'null'] },
+        source_date: { type: 'string' },
+      },
+    },
+  },
 ];
 
 export interface JsonRpcRequest {
@@ -595,8 +848,7 @@ export async function handleMcpRpc(
         protocolVersion: '2025-03-26',
         capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: { name: 'starting-again-mcp', version: '1.0.0' },
-        instructions:
-          'Starting Again rules: (1) Separate consumption and payment into two rows; amount_inr ONLY on type="spend" or "transfer"; spend category from the fixed list (see log_events). (2) Buying a pack != consuming. (3) Never log future plans. (4) Missing is never 0; use approx=true for estimates. (5) Use fix_event to void+replace. (6) Use get_brief / get_work_summary for low-token summaries. (7) Completed work goes in events (type="work", label=projectId, category); ongoing "currently working on" state goes in projects via upsert_project.',
+        instructions: SERVER_INSTRUCTIONS,
       },
     };
   }
@@ -611,6 +863,28 @@ export async function handleMcpRpc(
       id,
       result: {
         prompts: [
+          {
+            name: 'yap',
+            description: 'End-of-day listener: load get_yap_context, follow his lead, recap, and save once via save_journal.',
+            arguments: [
+              {
+                name: 'date',
+                description: 'Optional yyyy-MM-dd IST date (defaults to today; pre-sleep post-midnight counts for yesterday).',
+                required: false,
+              },
+            ],
+          },
+          {
+            name: 'daily_review',
+            description: 'Write yesterday’s daily review from events, journal, prior plan, and confirmed profile, then call save_review.',
+            arguments: [
+              {
+                name: 'date',
+                description: 'Optional yyyy-MM-dd IST date (defaults to yesterday).',
+                required: false,
+              },
+            ],
+          },
           {
             name: 'log_this_chat',
             description: 'Extract real events from this chat, preview, then log via log_events.',
@@ -634,14 +908,25 @@ export async function handleMcpRpc(
 
   if (method === 'prompts/get') {
     const name = String(req.params?.name ?? '');
+    const promptArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
+    const argDate =
+      typeof promptArgs.date === 'string' && DATE_RE.test(promptArgs.date.trim())
+        ? promptArgs.date.trim()
+        : undefined;
     const text =
-      name === 'weekly_review'
-        ? 'Call get_brief(days=7), highlight patterns, call out missing_dates honestly without guilt, review each of activeCommitments, and propose one optional change via set_commitment.'
-        : name === 'log_work'
-          ? 'Call get_projects first to match existing project IDs. From our session/message, separate (1) COMPLETED work -> log_events (type="work", date yyyy-MM-dd IST, time HH:mm if known, label=projectId, category in feature|bugfix|refactor|review|deploy|meeting|research|ops|other, note=concise summary) and (2) ONGOING work / next step -> upsert_project (current_work, next_step). Preview 1 line each; after confirmation, save with a unique request_id. Never log plans as completed work events.'
-          : name === 'import_known_work'
-            ? 'Call get_projects and get_work_summary(days=365) first so nothing duplicates. Inspect what you remember from our workspace, git/repo context, or past chats about the user’s ~5 recurring apps/projects and past shipped milestones up to today. Propose a clear preview of upsert_project entries + approximate historical work events (type="work", approx=true when exact date/time is unknown, label=projectId, category, note). Ask for confirmation before writing.'
-            : 'Scan our conversation for events that actually happened to the user (skip plans/hypotheticals). Preview 1 line per entry. After confirmation, call log_events with a unique request_id.';
+      name === 'yap'
+        ? argDate
+          ? `${YAP_LISTENER_PROMPT}\n\nTarget date for get_yap_context: ${argDate}.`
+          : YAP_LISTENER_PROMPT
+        : name === 'daily_review'
+          ? buildDailyReviewPrompt(argDate)
+          : name === 'weekly_review'
+            ? 'Call get_brief(days=7), highlight patterns, call out missing_dates honestly without guilt, review each of activeCommitments, read the lower daily reviews and yaps as well as raw events, and propose one optional change via set_commitment (and save via save_review).'
+            : name === 'log_work'
+              ? 'Call get_projects first to match existing project IDs. From our session/message, separate (1) COMPLETED work -> log_events (type="work", date yyyy-MM-dd IST, time HH:mm if known, label=projectId, category in feature|bugfix|refactor|review|deploy|meeting|research|ops|other, note=concise summary) and (2) ONGOING work / next step -> upsert_project (current_work, next_step). Preview 1 line each; after confirmation, save with a unique request_id. Never log plans as completed work events.'
+              : name === 'import_known_work'
+                ? 'Call get_projects and get_work_summary(days=365) first so nothing duplicates. Inspect what you remember from our workspace, git/repo context, or past chats about the user’s ~5 recurring apps/projects and past shipped milestones up to today. Propose a clear preview of upsert_project entries + approximate historical work events (type="work", approx=true when exact date/time is unknown, label=projectId, category, note). Ask for confirmation before writing.'
+                : 'Scan our conversation for events that actually happened to the user (skip plans/hypotheticals). Preview 1 line per entry. After confirmation, call log_events with a unique request_id.';
     return {
       jsonrpc: '2.0',
       id,
@@ -911,6 +1196,216 @@ export async function handleMcpRpc(
           id,
           buildWorkSummary(events, projects, days, endDate, project),
         );
+      }
+
+      if (toolName === 'get_yap_context') {
+        const targetDate =
+          typeof args.date === 'string' && DATE_RE.test(args.date.trim())
+            ? args.date.trim()
+            : istToday(now);
+        const [
+          events,
+          journals,
+          reviews,
+          facts,
+          principles,
+          commitments,
+          userProfile,
+          profileSummary,
+        ] = await Promise.all([
+          backend.listEvents(uid),
+          backend.listJournals(uid),
+          backend.listReviews(uid),
+          backend.listProfileFacts(uid),
+          backend.listPrinciples(uid),
+          backend.listCommitments(uid),
+          backend.getUserProfile(uid),
+          backend.getProfileSummary(uid),
+        ]);
+        return toolOk(
+          id,
+          buildYapContext({
+            targetDate,
+            now,
+            events,
+            journals,
+            reviews,
+            facts,
+            principles,
+            commitments,
+            userProfile,
+            profileSummary,
+          }),
+        );
+      }
+
+      if (toolName === 'save_journal') {
+        const existing = await backend.listJournals(uid);
+        const norm = normalizeJournalArgs(args, existing, nowIso);
+        if (norm.error || !norm.journal) {
+          return toolError(id, norm.error ?? 'Invalid journal entry');
+        }
+        const j = norm.journal;
+        if (!norm.isDuplicate) {
+          await backend.saveJournal(uid, j);
+        }
+        const cdId = j.cdEventId ?? `cd_${j.id}`;
+        const cdEvent: FirestoreEventDoc = {
+          id: cdId,
+          date: j.date,
+          time: null,
+          endTime: null,
+          type: 'cd',
+          qty: 1,
+          unit: null,
+          label: j.id,
+          amountInr: null,
+          category: null,
+          approx: false,
+          source: j.app || 'mcp',
+          note: null,
+          requestId: j.requestId ?? cdId,
+          createdAt: j.createdAt,
+        };
+        const cdRes = await backend.createEventsIdempotent(uid, [cdEvent]);
+        return toolOk(id, {
+          saved: j,
+          cdEventId: cdId,
+          cdEventAdded: cdRes.added.includes(cdId),
+          deduplicated: Boolean(norm.isDuplicate),
+        });
+      }
+
+      if (toolName === 'save_review') {
+        const [existingReviews, journals] = await Promise.all([
+          backend.listReviews(uid),
+          backend.listJournals(uid),
+        ]);
+        const norm = normalizeReviewArgs(args, existingReviews, journals, nowIso);
+        if (norm.error || !norm.review) {
+          return toolError(id, norm.error ?? 'Invalid review');
+        }
+        const review = norm.review;
+        await backend.saveReview(uid, review);
+
+        let profileSummaryUpdated = false;
+        const summaryText = cleanStr(
+          args.profile_summary ?? args.profileSummary,
+          10000,
+        );
+        if (summaryText) {
+          const confirmed = (await backend.listProfileFacts(uid)).filter(
+            (f) => f.status === 'confirmed',
+          );
+          await backend.saveProfileSummary(uid, {
+            id: 'summary',
+            text: summaryText,
+            factCount: confirmed.length,
+            factIds: confirmed.map((f) => f.id),
+            updatedAt: nowIso,
+            updatedBy: review.writtenBy,
+          });
+          profileSummaryUpdated = true;
+        }
+        return toolOk(id, {
+          saved: review,
+          ...(profileSummaryUpdated ? { profileSummaryUpdated: true } : {}),
+        });
+      }
+
+      if (toolName === 'get_profile') {
+        const statusFilter = cleanKey(args.status) ?? 'confirmed';
+        if (
+          statusFilter !== 'all' &&
+          !FACT_STATUSES.has(statusFilter as never)
+        ) {
+          return toolError(
+            id,
+            `status must be one of ${Array.from(FACT_STATUSES).join(', ')}, all`,
+          );
+        }
+        const sectionFilter = cleanKey(args.section);
+        if (sectionFilter && !FACT_SECTIONS.has(sectionFilter as never)) {
+          return toolError(
+            id,
+            `section must be one of ${Array.from(FACT_SECTIONS).join(', ')}`,
+          );
+        }
+        const includeSummary = args.include_summary !== false;
+        const [allFacts, summary] = await Promise.all([
+          backend.listProfileFacts(uid),
+          includeSummary ? backend.getProfileSummary(uid) : Promise.resolve(null),
+        ]);
+        const counts = {
+          confirmed: allFacts.filter((f) => f.status === 'confirmed').length,
+          proposed: allFacts.filter((f) => f.status === 'proposed').length,
+          retired: allFacts.filter((f) => f.status === 'retired').length,
+        };
+        const filtered = allFacts
+          .filter(
+            (f) =>
+              (statusFilter === 'all' || f.status === statusFilter) &&
+              (!sectionFilter || f.section === sectionFilter),
+          )
+          .sort((a, b) =>
+            (b.lastSeenAt ?? b.confirmedAt ?? b.createdAt ?? '').localeCompare(
+              a.lastSeenAt ?? a.confirmedAt ?? a.createdAt ?? '',
+            ),
+          );
+        return toolOk(id, {
+          ...(includeSummary ? { summary } : {}),
+          facts: filtered,
+          counts,
+        });
+      }
+
+      if (toolName === 'propose_profile_fact') {
+        const existing = await backend.listProfileFacts(uid);
+        const norm = normalizeProposeFactArgs(args, existing, now);
+        if (norm.error || !norm.fact) {
+          return toolError(id, norm.error ?? 'Invalid profile fact');
+        }
+        await backend.saveProfileFact(uid, norm.fact);
+        if (norm.superseded) {
+          await backend.saveProfileFact(uid, norm.superseded);
+        }
+        return toolOk(id, {
+          saved: norm.fact,
+          ...(norm.superseded ? { retired: norm.superseded } : {}),
+          ...(norm.deduplicated ? { deduplicated: true } : {}),
+        });
+      }
+
+      if (toolName === 'set_profile_fact_status') {
+        const existing = await backend.listProfileFacts(uid);
+        const norm = normalizeFactStatusUpdate(args, existing, now);
+        if (norm.error || !norm.fact) {
+          return toolError(id, norm.error ?? 'Invalid status update');
+        }
+        await backend.saveProfileFact(uid, norm.fact);
+        return toolOk(id, { saved: norm.fact });
+      }
+
+      if (toolName === 'get_principles') {
+        const principles = (await backend.listPrinciples(uid)).sort((a, b) =>
+          (a.createdAt ?? '').localeCompare(b.createdAt ?? ''),
+        );
+        return toolOk(id, { principles });
+      }
+
+      if (toolName === 'add_principle') {
+        const existing = await backend.listPrinciples(uid);
+        const norm = normalizePrincipleArgs(args, existing, now);
+        if (norm.error || !norm.principle) {
+          return toolError(id, norm.error ?? 'Invalid principle');
+        }
+        if (!norm.deduplicated) {
+          await backend.savePrinciple(uid, norm.principle);
+        }
+        return toolOk(id, {
+          saved: norm.principle,
+          ...(norm.deduplicated ? { deduplicated: true } : {}),
+        });
       }
 
       return toolError(id, `Unknown tool: ${toolName}`);

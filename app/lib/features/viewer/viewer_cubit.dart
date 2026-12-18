@@ -8,9 +8,13 @@ import '../../core/clock.dart';
 import '../../core/streams.dart';
 import '../../data/repo/events_repository.dart';
 import '../../data/repo/projects_repository.dart';
+import '../../data/repo/reflect_repository.dart';
 import '../../data/repo/settings_repository.dart';
 import '../../domain/event.dart';
+import '../../domain/journal.dart';
+import '../../domain/profile_fact.dart';
 import '../../domain/project.dart';
+import '../../domain/review.dart';
 import '../../domain/viewer/metrics.dart' show WeekMetrics;
 import '../../domain/viewer/period.dart';
 import '../../domain/viewer/period_metrics.dart';
@@ -21,6 +25,11 @@ class ViewerState extends Equatable {
     this.loaded = false,
     this.events = const [],
     this.projects = const [],
+    this.journals = const [],
+    this.reviews = const [],
+    this.profileFacts = const [],
+    this.principles = const [],
+    this.profileSummary,
     this.today = '',
     this.kind = PeriodKind.week,
     this.chosen = const {},
@@ -41,6 +50,21 @@ class ViewerState extends Equatable {
 
   /// Live project records from `users/{uid}/projects`, sorted active-first.
   final List<Project> projects;
+
+  /// End-of-day yaps from `users/{uid}/journal`, newest first.
+  final List<JournalEntry> journals;
+
+  /// Written reviews from `users/{uid}/reviews`, newest first.
+  final List<Review> reviews;
+
+  /// Digital Sumit facts from `users/{uid}/profile_facts`.
+  final List<ProfileFact> profileFacts;
+
+  /// User-stated principles from `users/{uid}/principles`.
+  final List<Principle> principles;
+
+  /// Generated summary page at `users/{uid}/profile/summary`.
+  final ProfileSummary? profileSummary;
 
   /// IST date.
   final String today;
@@ -77,6 +101,12 @@ class ViewerState extends Equatable {
     bool? loaded,
     List<Event>? events,
     List<Project>? projects,
+    List<JournalEntry>? journals,
+    List<Review>? reviews,
+    List<ProfileFact>? profileFacts,
+    List<Principle>? principles,
+    ProfileSummary? profileSummary,
+    bool clearProfileSummary = false,
     String? today,
     PeriodKind? kind,
     Map<PeriodKind, Period?>? chosen,
@@ -95,6 +125,13 @@ class ViewerState extends Equatable {
     loaded: loaded ?? this.loaded,
     events: events ?? this.events,
     projects: projects ?? this.projects,
+    journals: journals ?? this.journals,
+    reviews: reviews ?? this.reviews,
+    profileFacts: profileFacts ?? this.profileFacts,
+    principles: principles ?? this.principles,
+    profileSummary: clearProfileSummary
+        ? null
+        : (profileSummary ?? this.profileSummary),
     today: today ?? this.today,
     kind: kind ?? this.kind,
     chosen: chosen ?? this.chosen,
@@ -115,6 +152,11 @@ class ViewerState extends Equatable {
     loaded,
     events,
     projects,
+    journals,
+    reviews,
+    profileFacts,
+    principles,
+    profileSummary,
     today,
     kind,
     chosen,
@@ -134,6 +176,7 @@ class ViewerCubit extends Cubit<ViewerState> {
     required EventsRepository events,
     required SettingsRepository settings,
     ProjectsRepository? projects,
+    ReflectRepository? reflect,
     required this.clock,
   }) : super(const ViewerState()) {
     _sub =
@@ -142,10 +185,26 @@ class ViewerCubit extends Cubit<ViewerState> {
           settings.watch(),
           events.watchRefreshedAt(),
           projects?.watchAll() ?? Stream.value(const <Project>[]),
+          reflect?.watchJournals() ?? Stream.value(const <JournalEntry>[]),
+          reflect?.watchReviews() ?? Stream.value(const <Review>[]),
+          reflect?.watchProfileFacts() ?? Stream.value(const <ProfileFact>[]),
+          reflect?.watchPrinciples() ?? Stream.value(const <Principle>[]),
+          reflect?.watchProfileSummary() ?? Stream<ProfileSummary?>.value(null),
         ]).listen((v) {
           final all = viewerEvents(v[0]! as List<Event>);
           final projectList = List<Project>.from(v[3]! as List<Project>)
             ..sort(compareProjects);
+          final journals = List<JournalEntry>.unmodifiable(
+            v[4]! as List<JournalEntry>,
+          );
+          final reviews = List<Review>.unmodifiable(v[5]! as List<Review>);
+          final facts = List<ProfileFact>.unmodifiable(
+            v[6]! as List<ProfileFact>,
+          );
+          final principles = List<Principle>.unmodifiable(
+            v[7]! as List<Principle>,
+          );
+          final summary = v[8] as ProfileSummary?;
           final today = clock.todayIst();
           final dates = {for (final e in all) e.date}.toList()..sort();
           final firstDate = dates.isEmpty ? null : dates.first;
@@ -153,6 +212,11 @@ class ViewerCubit extends Cubit<ViewerState> {
             loaded: true,
             events: all,
             projects: projectList,
+            journals: journals,
+            reviews: reviews,
+            profileFacts: facts,
+            principles: principles,
+            profileSummary: summary,
             today: today,
             kind: state.kind,
             chosen: state.chosen,

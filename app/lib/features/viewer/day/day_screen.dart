@@ -4,9 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/app_icon.dart';
+import '../../../app/widgets/common.dart';
 import '../../../core/clock.dart';
 import '../../../core/formatters.dart';
+import '../../../domain/journal.dart';
+import '../../../domain/review.dart';
 import '../../../domain/viewer/day_view.dart';
+import '../reflect/reflect_format.dart';
 import '../viewer_cubit.dart';
 import '../widgets/day_ribbon.dart';
 import '../widgets/viewer_page.dart';
@@ -25,6 +29,8 @@ class DayScreen extends StatelessWidget {
     return _DayBody(
       key: ValueKey(date),
       view: view,
+      dayReview: dailyReviewFor(s.reviews, date),
+      dayJournal: journalForDate(s.journals, date),
       refreshedAt: s.refreshedAt,
       canPrev: date.compareTo(first) > 0,
       canNext: date.compareTo(s.today) < 0,
@@ -37,6 +43,8 @@ class _DayBody extends StatefulWidget {
   const _DayBody({
     super.key,
     required this.view,
+    required this.dayReview,
+    required this.dayJournal,
     required this.refreshedAt,
     required this.canPrev,
     required this.canNext,
@@ -44,6 +52,8 @@ class _DayBody extends StatefulWidget {
   });
 
   final DayView view;
+  final Review? dayReview;
+  final JournalEntry? dayJournal;
   final DateTime? refreshedAt;
   final bool canPrev;
   final bool canNext;
@@ -73,10 +83,18 @@ class _DayBodyState extends State<_DayBody> {
           onPrev: widget.canPrev ? () => _go(-1) : null,
           onNext: widget.canNext ? () => _go(1) : null,
         ),
-        if (v.isEmpty)
-          _EmptyDay(isToday: widget.isToday)
-        else ...[
+        if (v.isEmpty) ...[
+          _EmptyDay(isToday: widget.isToday),
+          if (widget.dayReview != null)
+            _DayReviewCard(review: widget.dayReview!),
+          if (widget.dayJournal != null)
+            _DayYapCard(journal: widget.dayJournal!),
+        ] else ...[
           _kpis(context, v),
+          if (widget.dayReview != null)
+            _DayReviewCard(review: widget.dayReview!),
+          if (widget.dayJournal != null)
+            _DayYapCard(journal: widget.dayJournal!),
           VCard(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -458,6 +476,149 @@ class _Entries extends StatelessWidget {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DayReviewCard extends StatelessWidget {
+  const _DayReviewCard({required this.review});
+
+  final Review review;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final time = writtenClockIst(review.writtenAt ?? review.createdAt);
+    final preview = review.oneThing.trim().isNotEmpty
+        ? review.oneThing.trim()
+        : (review.sections.isNotEmpty
+              ? review.sections.first.text
+              : review.body.trim());
+
+    return VCard(
+      key: const Key('day-review-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'REVIEW OF THIS DAY',
+                  style: context.text.overline.copyWith(
+                    color: c.accent,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              ),
+              if (time != null)
+                Text('$time IST', style: small(context, dim: true, size: 11)),
+            ],
+          ),
+          if (preview.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              preview,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: context.text.bodyS.copyWith(color: c.text),
+            ),
+          ],
+          const SizedBox(height: 10),
+          OutlineButton(
+            key: const Key('day-open-review'),
+            label: 'Read the review',
+            onPressed: () =>
+                context.push('/reflect/review/${review.id}?from=day'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DayYapCard extends StatelessWidget {
+  const _DayYapCard({required this.journal});
+
+  final JournalEntry journal;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final time = writtenClockIst(journal.endedAt ?? journal.createdAt);
+    final pendingCount = journal.proposedEvents
+        .where((p) => p.status == ProposedEventStatus.pending)
+        .length;
+
+    return VCard(
+      key: const Key('day-yap-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                "LAST NIGHT'S YAP",
+                style: context.text.overline.copyWith(
+                  color: c.textMuted,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
+                ),
+              ),
+              if (journal.mood != null)
+                ReflectPill(
+                  'Mood ${journal.mood}/9',
+                  background: c.accentWell,
+                  color: c.accent,
+                  borderColor: c.accent.withValues(alpha: 0.4),
+                ),
+              if (time != null)
+                Text(
+                  '$time · ${journal.input.label}',
+                  style: small(context, dim: true, size: 11),
+                ),
+            ],
+          ),
+          if (journal.summary.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              journal.summary.trim(),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: context.text.bodyS.copyWith(color: c.text),
+            ),
+          ],
+          if (journal.plan != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Plan · ${journal.plan!.sentence}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: small(context, size: 12).copyWith(color: c.accent),
+            ),
+          ],
+          if (pendingCount > 0) ...[
+            const SizedBox(height: 8),
+            ReflectPill(
+              'Waiting for your ok: $pendingCount ${pendingCount == 1 ? 'item' : 'items'}',
+              background: c.warnWell,
+              color: c.warn,
+              borderColor: c.warnBorder,
+            ),
+          ],
+          const SizedBox(height: 10),
+          OutlineButton(
+            key: const Key('day-open-yap'),
+            label: 'Open the yap',
+            onPressed: () =>
+                context.push('/reflect/yap/${journal.id}?from=day'),
+          ),
         ],
       ),
     );

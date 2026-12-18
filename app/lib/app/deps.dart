@@ -3,6 +3,7 @@ import '../data/firebase/auth_repository.dart';
 import '../data/repo/events_repository.dart';
 import '../data/repo/mcp_token_repository.dart';
 import '../data/repo/projects_repository.dart';
+import '../data/repo/reflect_repository.dart';
 import '../data/repo/settings_repository.dart';
 
 /// Application dependencies, constructed once at startup or in tests.
@@ -12,6 +13,7 @@ class AppDeps {
     required this.auth,
     required this.events,
     required this.projects,
+    required this.reflect,
     required this.settings,
     required this.mcpTokens,
   });
@@ -20,6 +22,7 @@ class AppDeps {
   final AuthRepository auth;
   final EventsRepository events;
   final ProjectsRepository projects;
+  final ReflectRepository reflect;
   final SettingsRepository settings;
   final McpTokenRepository mcpTokens;
 
@@ -28,6 +31,7 @@ class AppDeps {
     AuthStore? authStore,
     EventsStore? eventsStore,
     ProjectsStore? projectsStore,
+    ReflectStore? reflectStore,
     SettingsStore? settingsStore,
     McpTokenStore? mcpTokenStore,
   }) {
@@ -39,6 +43,10 @@ class AppDeps {
     );
     final projects = ProjectsRepository(
       store: projectsStore ?? FirestoreProjectsStore(),
+      auth: auth,
+    );
+    final reflect = ReflectRepository(
+      store: reflectStore ?? FirestoreReflectStore(),
       auth: auth,
     );
     final settings = SettingsRepository(
@@ -54,6 +62,7 @@ class AppDeps {
       auth: auth,
       events: events,
       projects: projects,
+      reflect: reflect,
       settings: settings,
       mcpTokens: mcpTokens,
     );

@@ -1,7 +1,51 @@
 # PROGRESS
 
-**Current branch:** `feat/firebase-web-mcp` (branched from `main`; `with_voice_loggin` preserves the voice + in-app logging implementation).
-**Current phase:** Firebase Spark + Flutter Web & Mobile pure viewer + Cloudflare Workers MCP server (`2026-12-09`).
+**Current branch:** `feat/reflect-v1` (merged into `feat/firebase-web-mcp`).
+**Current phase:** Reflect v1 — Phase 6 complete (`2026-12-18`); Firestore rules/indexes & Hosting live; Cloudflare Worker deploy & live 8-review migration ready pending `wrangler login`.
+
+## 2026-12-18: Reflect v1 — Phase 6 (Verification, Firebase Deploy & Spec Audit)
+- **Full MCP tool & viewer edge coverage (`mcp-server/src/mcp.test.ts`, `app/test/features/reflect_widget_test.dart`):**
+  - Added explicit MCP unit checks for `get_yap_context` post-midnight boundary note (`< 04:00 IST`), `save_review` sections/numbers & reversed-date rejection, `set_profile_fact_status` retire + unknown-id rejection, `get_profile` status filters, and `propose_profile_fact` deduplication (`timesSeen` & `evidence` merge).
+  - Added Flutter widget tests for empty `Reviews`/`Yaps` states, phone `Yaps -> YapDetailScreen` push route, desktop `Me` split layout, `Fact.retire` flow, and profile JSON `Export all`.
+- **Verified & Deployed (`2026-12-18`):**
+  - `mcp-server/`: `npm run typecheck` clean; `npm test` (`32 passed, 0 failed`); `npx wrangler deploy --dry-run` bundled (`132.22 KiB` / `33.46 KiB` gzip).
+  - `app/`: `dart format --output=none --set-exit-if-changed lib test` (`89 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`90 passed, 14 skipped` optional backfill fixture tests), `flutter build web --release` (`✓ Built build/web`).
+  - Firebase deploy (`starting-again-tracker`): released `firestore.rules`, deployed `firestore.indexes.json`, and deployed 40 Hosting files to `https://starting-again-tracker.web.app`.
+  - Remaining after `npx wrangler login`: deploy Worker (`cd mcp-server && npx wrangler deploy`), run live 8-review Sheet migration (`npm run migrate:reviews:apply`), and rotate the 2 old MCP tokens in Settings.
+
+## 2026-12-18: Reflect v1 — Phase 5 (Viewer UI + Day Cards + Viewer Actions)
+- **Authenticated viewer writes (`mcp-server/src/index.ts`, `reflect.ts`, `oauth.ts`, `firestore.ts`, `app/lib/data/repo/reflect_repository.dart`):**
+  - Added `POST /viewer/reflect` verified via Firebase ID token (`verifyFirebaseIdToken`) supporting `delete_journal` (deletes `journal/{id}` and voids companion `cd_<id>` marker), `set_fact_status` (confirm/retire with optional `correction_text` replacement), `edit_fact`, and `delete_fact`, preserving client write-deny rules in `firestore.rules`.
+  - Wired `ReflectRepository` (`FirestoreReflectStore` + `InMemoryReflectStore`) into [`ViewerCubit`](app/lib/features/viewer/viewer_cubit.dart) and [`ViewerPage`](app/lib/features/viewer/widgets/viewer_page.dart) pull-to-refresh.
+- **Reflect screens & Day integration (`app/lib/features/viewer/reflect/`, `day/day_screen.dart`, `more/more_screen.dart`, `app/lib/app/router.dart`):**
+  - Added [`ReflectScreen`](app/lib/features/viewer/reflect/reflect_screen.dart) (`Reviews`, `Yaps`, `Me`, `Principles` tabs; hides empty review levels; desktop split pane at `>= 900 px`, phone push routes `/reflect/review/:id` and `/reflect/yap/:id`), [`ReviewDetailScreen`](app/lib/features/viewer/reflect/reflect_details.dart), [`YapDetailScreen`](app/lib/features/viewer/reflect/reflect_details.dart) (collapsible transcript, JSON export, disabled `Edit (later)`, delete with confirm), and [`ReflectMeTab` / `ReflectPrinciplesTab`](app/lib/features/viewer/reflect/reflect_me_tab.dart) (Digital Sumit disclaimer, `WHO YOU ARE RIGHT NOW`, Confirmed/Guesses/History controls with inline `"No"` correction).
+  - Placed `Reflect` in desktop side rail (`10` screens) and first inside phone [`MoreScreen`](app/lib/features/viewer/more/more_screen.dart) per owner choice (keeping 5-item bottom bar); added `REVIEW OF THIS DAY` and `LAST NIGHT'S YAP` cards to [`DayScreen`](app/lib/features/viewer/day/day_screen.dart).
+- **Verified (`2026-12-18`):**
+  - `mcp-server/`: `npm run typecheck` clean; `npm test` (`31 passed, 0 failed`).
+  - `app/`: `dart format --output=none --set-exit-if-changed lib test` (`89 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`89 passed, 14 skipped` optional backfill fixture tests).
+
+## 2026-12-18: Reflect v1 — Phase 4 (Sheet Review Migration Dry-Run)
+- **Migration parser & CLI ([`mcp-server/src/review_migration.ts`](mcp-server/src/review_migration.ts), [`mcp-server/scripts/migrate-reviews.ts`](mcp-server/scripts/migrate-reviews.ts)):**
+  - Fetched the 8 historical rows from the Google Sheet `Reviews` tab via the read-only Apps Script endpoint into gitignored `backfill/sheet_reviews_raw.json`.
+  - Generated dry-run plan (`backfill/review_migration_plan.json` and `backfill/review_migration_review.md`, both gitignored): **8 reviews (5 weekly, 2 biweekly, 1 monthly), 0 errors**, deterministic `${level}_${periodStart}_${periodEnd}` IDs, `migratedFromSheet: true`, verbatim section text preserved.
+  - Live `apply` held until owner approves worker deploy and live write.
+- **Verified (`2026-12-18`):** `mcp-server/`: `npm run typecheck` clean; `npm test` (`30 passed, 0 failed`).
+
+## 2026-12-18: Reflect v1 — Phases 2 & 3 (Stores + Rules + MCP)
+- **Firestore schema & rules ([`firestore.rules`](firestore.rules)):**
+  - Added owner read-only rules (`allow read: if isOwner(uid); allow create, update, delete: if false;`) for `users/{uid}/journal/{journalId}`, `reviews/{reviewId}`, `profile_facts/{factId}`, `principles/{principleId}`, and `profile/summary` (`docId == 'summary'`) via `firestore-rules-author`.
+- **Worker stores & MCP (`mcp-server/src/firestore.ts`, `reflect.ts`, `mcp.ts`):**
+  - Added nested `arrayValue`/`mapValue` encoding & decoding in `firestore.ts` plus REST read/write methods for `journal`, `reviews`, `profile_facts`, `principles`, `profile/summary`, and `users/{uid}` preferences.
+  - Added 8 MCP tools (`get_yap_context`, `save_journal`, `save_review`, `get_profile`, `propose_profile_fact`, `set_profile_fact_status`, `get_principles`, `add_principle`), 2 prompts (`yap`, `daily_review`), word-for-word recap/save-once `initialize` instructions, and `"call once, at the end"` save-tool descriptions. Aligned `skills/starting-again/SKILL.md` and `app/lib/core/agent_skill.dart`.
+- **Flutter domain & read-only repositories (`app/lib/`):**
+  - Added [`JournalEntry`](app/lib/domain/journal.dart), [`Review`](app/lib/domain/review.dart), [`ProfileFact`](app/lib/domain/profile_fact.dart) (+ `Principle`, `ProfileSummary`), and [`ReflectRepository`](app/lib/data/repo/reflect_repository.dart) (`FirestoreReflectStore` + `InMemoryReflectStore`) wired into `AppDeps` & `StartingAgainApp`.
+- **Next:** Phase 4 (dry-run & migrate the 8 existing Google Sheet reviews into `reviews`), then Phase 5 (Reflect UI + Day screen cards; needs owner pick for phone placement: inside More vs. own bottom tab).
+
+## 2026-12-18: Reflect v1 — Phase 1 (Privacy §8)
+- **Header-only MCP auth (`mcp-server/src/index.ts`, `mcp-server/src/mcp.test.ts`):** Removed the `?token=` URL query parameter fallback on `/mcp` and explicitly reject `?token=` with HTTP `400`; auth now requires `Authorization: Bearer <token>`. Added worker test verifying `?token=` rejection (`400`), missing header (`401`), and `Authorization: Bearer` success (`200`).
+- **Scrubbed personal metrics from tracked docs:** Moved historical personal numbers, bank/UPI audit totals, real bill examples, and supplement brand names out of `DECISIONS.md`, `PROGRESS.md`, `docs/REVIEW_SYSTEM.md`, and `docs/SPEND_SYSTEM.md` into gitignored `backfill/archived_personal_notes.md`.
+- **Verified (`2026-12-18`):** `mcp-server`: `npm run typecheck` clean, `npm test` (`25 passed, 0 failed`).
+- **Pending owner action / deploy OK:** Make GitHub repo private (git history + `handoff*/` still hold older figures), deploy updated worker, and generate 2 newly labelled tokens + revoke the 2 old live tokens in Settings.
 
 ## 2026-12-09: Projects + Structured Daily Work Log shipped
 - **Firestore schema & rules ([`firestore.rules`](firestore.rules)):**
@@ -74,10 +118,10 @@
   - Cloudflare Worker `starting-again-mcp`: version `7ce3f75c-d4a9-4c13-a7b6-9a0644c24cf5` (`https://starting-again-mcp.starting-again.workers.dev`).
   - Firebase `starting-again-tracker`: deployed `firestore.rules`, `firestore.indexes.json`, and Flutter Web release Hosting (`https://starting-again-tracker.web.app`, `last-modified: Mon, 07 Dec 2026 12:31:18 GMT`).
 - **Live migration (#77, 2026-12-07):**
-  - Snapshot saved to `backfill/pre_migration_daily.json` (`get_brief`, 27 days ending `2026-12-07`).
-  - `--limit 3` test run (`2026-11-11`): `3 calls, 6 rows added`, `2026-11-11` total matched (`₹1,654`).
+  - Pre-migration snapshot saved locally (`backfill/pre_migration_daily.json`, gitignored).
+  - `--limit 3` test run (`2026-11-11`): `3 calls, 6 rows added`, total matched.
   - Full run: `254 calls, 526 rows added, 6 already there` (`532` total = `254` voids + `278` new spend rows). Idempotent re-run: `254 calls, 0 rows added, 532 already there`.
-  - Verification across all `27` days: `0` mismatches in `spendInr + oneOffInr` (`₹24,622.62 + ₹11,067.75 = ₹35,690.37` before → `₹24,783.90 + ₹10,906.47 = ₹35,690.37` after). Expected bucket shifts on `11 Nov` (`-₹80` `personal_care`), `20 Nov` (`+₹59` `fees_tips`), `28 Nov` (`-₹277` `outings`), `3 Dec` (`+₹161.28` `health.medicines`), and `6 Dec` (`+₹298` `home.household`). `deliverySpendInr`: `₹9,327.45 → ₹11,787.28`, `commuteSpendInr`: `₹4,705.34 → ₹4,693.34` (`-₹12` tips → `fees_tips`), `cigarettes`: `197` unchanged.
+  - Verification across all `27` days: `0` mismatches in `spendInr + oneOffInr`, with expected bucket shifts from splitting mixed baskets and reclassifying items out of `one_off`/`delivery` into `personal_care`, `fees_tips`, `outings`, `health.medicines`, and `home.household`, and unchanged cigarette total. (Exact totals archived locally out of tracked docs.)
 - Not done: Sheet columns (#80); Money tab views (phase 3).
 
 ## 2026-12-07: owner decisions, metric fixes, doc rewrite & live deploys ✅
@@ -163,7 +207,7 @@
 - Shared `features/shared/merged_events.dart`; pull-to-refresh on Week/Money also force-refreshes the legacy tabs; Today's "Day N" now counts legacy history
 - Charts are plain widgets + one CustomPainter (no fl_chart)
 - Tests (+23 → 188 total): legacy cell/dates/adapter/merge 9, week/weight/burn 10, Week + Money widgets 3, Today Day N with legacy 1
-- Gate: green ✅ · real-number check (48 cigs, ₹10,616.79 for 11–17 Nov) needs the live legacy read → **owner**
+- Gate: green ✅ · real-number check against the live legacy read needs **owner** verification
 
 ## Phase 5: Polish + release ✅ (release APK built in Phase 7.4)
 - Widget tests added: Settings (token never shown, Test connection reads only Start Here, Save keeps the token, wrong token), Today Up-next → Bus mode
@@ -194,19 +238,19 @@ Known gotcha: widget tests must settle the fake-async zone before closing drift 
 
 ### 7.2 Derivations ✅
 - `lib/domain/viewer/`: `viewer_events.dart`, `nights.dart`, `metrics.dart` (`WeekMetrics`), `day_view.dart`, `insights.dart`.
-- `test/domain/viewer_test.dart` (21 tests): the brief's table, asserted on the live backfill: cigarettes 13 5 11 6 5 4 6 (50, 7.14, 17 timed) · pairing 8/17 · office 7.8 vs off 5.5 · sleep 6 7.6 6 6 6.1 6 7.5 (6.46, mean bed 00:43, spread 99 min, 2 nights ≥ 7 h) · commute 150 145 140 — — 175 170 (156) · day-to-day 1654 225 1010 1467.14 1583 515 404 (6,858.14, ≈ 980) · one-offs 2,347.51 Thu one_off + 1,537.14 Sun bills · categories exactly as the table · pay later 1,821.14 · weight 88.12 · steps 9,779 (6 days). Plus synthetic cases: test/dev ids, voids, missing days, untimed, midnight-crossing sleep, bus pairing, money-only-on-spend, notes, confidence.
+- `test/domain/viewer_test.dart` (21 tests): asserts the brief's reference metrics against the local backfill fixture (cigarettes, tea pairing, office vs. off days, sleep windows, commute, day-to-day vs. one-offs, category breakdown, pay later, weight, steps; exact historical totals archived locally out of tracked docs), plus synthetic cases: test/dev ids, voids, missing days, untimed, midnight-crossing sleep, bus pairing, money-only-on-spend, notes, confidence.
 - No number differed from the brief; no data problem found.
 
 ### 7.3 Screens ✅
 - `lib/features/viewer/`: `viewer_cubit.dart` (one drift stream for all tabs), `day/`, `week/`, `trends/`, `money/`, `insights/`, `widgets/` (`DayRibbon` CustomPainter with hit-testing and per-mark semantics, mini ribbons, `BarsWithAverage`, `HourHistogram`, `SleepWindows` with the bedtime band, weight dots, steps bars, `RankedBars`, `ConfidenceDots`, `CoverageGrid`). Data colours: `SeriesColors` ThemeExtension.
-- Widget tests: ribbon tap → detail line (smoke, bus, ₹, sleep); ‹ › day switch (› stops at today, ‹ at the first day with data) and Week row → Day; on-screen numbers on every tab = the 7.2 table.
+- Widget tests: ribbon tap → detail line (smoke, bus, ₹, sleep); ‹ › day switch (› stops at today, ‹ at the first day with data) and Week row → Day; on-screen numbers on every tab = the 7.2 reference table.
 - **Side-by-side review** (iPhone 17 simulator, live Events, `--dart-define=TODAY=2026-11-17`, screenshots in the session scratchpad):
-  - Day: matches V2Day: KPIs read 6 / ▼ 1.1 vs 7-day avg 7.1 · ~7.5 h / ▲ 1.0 h vs avg 6.5 · ₹404 / ₹576 under avg ₹980 · 2h 50m / ▲ 14 min. Ribbon lanes, untimed chips and the entry list as designed. The list also shows timed notes (brief: notes in lists).
-  - Week: matches V2Week (header, 3 tiles, 7 ribbons with "+N no time" badges, legend, both takeaways word for word). Rows are 44 px (design 40) for touch targets.
-  - Trends › Smoking: matches V2Smoking (bars + avg, histogram, "Peaks at 14:00 and 16:00", 8 of 17 / 47 %, 7.8 vs 5.5, ≈ ₹1,250 / week, ₹5,350 a month). Avg tag moved into a right gutter (it covered Tuesday's label). Cost sentence says "inside delivery orders or isn't logged" instead of naming Zepto/Blinkit.
-  - Trends › Sleep & body: matches V2Sleep (windows + band 23:04–03:22, 6.5 h, ±1h 39m, 2 of 7, sentence, weight 88.1 on 86–90, steps 9.8k, "Sat not logged. Sun 2,096, the low.").
-  - Money: matches V2Money (₹980/day, ₹6,858 + ₹3,885 one-offs, ◆ on Thu/Sun, ranked categories, "Delivery apps are 60% of it. 6 orders, ₹2,442 of them on Sat–Sun.", LazyPay ₹1,821 · 3 charges). One-offs are named from the data ("Developer registration fee", "Electricity bill"); merchants read "Zepto, Blink, Zomato".
-  - Insights: matches V2Insights (4 cards with 3/1/1/1 dots, coverage grid). Sunday card says "₹1,583 spent" (the design's "on delivery apps" includes a ₹10 drink).
+  - Day: matches V2Day (KPI deltas, ribbon lanes, untimed chips, entry list including timed notes).
+  - Week: matches V2Week (header, 3 tiles, 7 ribbons with `+N no time` badges, legend, takeaways; rows 44 px for touch targets).
+  - Trends › Smoking: matches V2Smoking (bars + avg in right gutter to avoid label overlap, histogram, tea pairing, office vs. off-day split, generic delivery-basket wording on cost sentence).
+  - Trends › Sleep & body: matches V2Sleep (windows + bedtime band, weight dots, steps bars, missing-day copy).
+  - Money: matches V2Money (daily burn, one-offs named from data, ranked categories, delivery share, LazyPay summary).
+  - Insights: matches V2Insights (4 cards with confidence dots, coverage grid).
   - Today (real clock, 18 Nov) shows "Nothing logged yet today" until the agent logs something.
 
 ### 7.4 Polish ✅
@@ -220,8 +264,7 @@ Known gotcha: widget tests must settle the fake-async zone before closing drift 
 - iOS: simulator only.
 
 ## Dev rows written to the live sheet
-None by the agent (all live calls were GETs).
-Not a dev row: `2c412a10-…` cigarette ₹25, 17 Nov 22:35, written by the owner tapping the Cig tile in the simulator (normal build). Delete it in the sheet if it was only a test.
+None by the agent (all live calls were GETs). One manual test row was logged by tapping a tile in the simulator during Phase 5 verification (details archived locally).
 
 ## Owner to verify (live)
 1. ~~Phase 0 headers~~ done 17 Nov (DECISIONS "Live API headers"). **Action:** type a header (e.g. "Value") in Start Here!B1 so Current focus / Next action reach the app (DECISIONS 35).

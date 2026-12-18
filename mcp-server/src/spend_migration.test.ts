@@ -108,6 +108,17 @@ test('applying the plan keeps every day total and is safe to retry', async () =>
     saveCommitment: async () => {},
     listProjects: async () => [],
     saveProject: async () => {},
+    getUserProfile: async () => null,
+    listJournals: async () => [],
+    saveJournal: async () => {},
+    listReviews: async () => [],
+    saveReview: async () => {},
+    listProfileFacts: async () => [],
+    saveProfileFact: async () => {},
+    listPrinciples: async () => [],
+    savePrinciple: async () => {},
+    getProfileSummary: async () => null,
+    saveProfileSummary: async () => {},
   };
   const before = buildBrief([...store], [], 2, '2026-12-02').daily;
   const { calls, errors } = buildMigrationPlan(
