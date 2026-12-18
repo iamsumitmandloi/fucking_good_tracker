@@ -2,6 +2,8 @@
 /// These helpers turn cells into typed values without ever throwing.
 library;
 
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
+
 import 'clock.dart';
 
 String cellStr(Object? v) => v == null ? '' : v.toString().trim();
@@ -91,4 +93,24 @@ String? cellTime(Object? v) {
   final mins = minutesOf(cellStr(v));
   if (mins == null) return null;
   return mins == 24 * 60 ? '24:00' : hhmmOf(mins);
+}
+
+/// Normalizes a Firestore `Timestamp`, `DateTime`, or ISO string to UTC.
+DateTime? cellTimestamp(Object? v) {
+  if (v is Timestamp) return v.toDate().toUtc();
+  if (v is DateTime) return v.toUtc();
+  final s = cellStrOrNull(v);
+  return s == null ? null : DateTime.tryParse(s)?.toUtc();
+}
+
+/// Reads an optional list of non-empty strings.
+List<String> cellStringList(Object? v) {
+  if (v is! Iterable) return const [];
+  return [for (final item in v) ?cellStrOrNull(item)];
+}
+
+/// Reads an optional map with string keys.
+Map<String, dynamic>? cellMap(Object? v) {
+  if (v is! Map) return null;
+  return {for (final e in v.entries) cellStr(e.key): e.value};
 }

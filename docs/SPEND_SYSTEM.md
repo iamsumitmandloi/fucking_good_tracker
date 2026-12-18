@@ -3,15 +3,15 @@
 > Plan written 2026-12-07 with the owner. Owner answers applied: `DECISIONS.md` #74–81.
 > Phases: **1. data model** → **2. MCP enforcement** → **3. Money tab views**. Phase 3 depends on 2.
 
-## 1. Problems in the data (254 spend rows, 11 Nov – 7 Dec 2026)
+## 1. Problems in the data (legacy spend rows)
 
-1. **21 category names, many meaning the same thing.** Examples: `tobacco` / `cigarettes` / `smoking`, `personal care` / `personal_care`, `food` / `food_out`, `delivery` / `food_delivery` / `quick_commerce`. Nothing stopped an agent from inventing a new one.
-2. **One field holds both "what was bought" and "how it was bought".** `delivery` and `quick_commerce` are channels, not items. A Zepto basket with a ₹240 cigarette pack was filed as `delivery`. Real tobacco spend is at least ₹3,714, not the ₹2,754 shown (35%+ hidden in baskets).
+1. **Too many category names, many meaning the same thing.** Examples: `tobacco` / `cigarettes` / `smoking`, `personal care` / `personal_care`, `food` / `food_out`, `delivery` / `food_delivery` / `quick_commerce`. Nothing stopped an agent from inventing a new one.
+2. **One field holds both "what was bought" and "how it was bought".** `delivery` and `quick_commerce` are channels, not items. A quick-commerce basket containing a cigarette pack was filed under `delivery`, hiding real tobacco spend inside baskets.
 3. **One-off categories overlap:** `one_off`, `bills`, `home_repair`, `subscription`.
 4. **Fees and tips are hidden** inside order totals.
 5. **No fixed vs variable view.** Subscriptions and bills are ranked next to tea.
 
-PhonePe check (11 Nov – 7 Dec): 250 debits, ₹52,583 in total. Of that, ₹32,960 is transfers and the LazyPay repayment, ₹2,947 is moves between own accounts, and ₹16,676 is real spend, almost all of it already logged. The export shows payee display names only, with no UPI IDs. One payee often sells more than one kind of thing, so **the merchant does not tell the category** (#78).
+An initial bank/UPI export audit confirmed that total debits mix real spend with transfers, repayments, and moves between own accounts; payee display names often lack UPI IDs and one payee can sell multiple item kinds, so **the merchant does not tell the category** (#78). (Exact audit figures archived locally out of tracked docs.)
 
 ## 2. Research behind the design
 
@@ -55,14 +55,14 @@ PhonePe check (11 Nov – 7 Dec): 250 debits, ₹52,583 in total. Of that, ₹32
 
 `channel` values: `quick_commerce`, `food_delivery`, `ride_app`, `online`, `bill_pay`.
 
-Example: the Zepto order on 6 Dec (₹366) is logged as 4 rows in one call, with `order_ref` Z-1206 and `order_total_inr` 366:
+Example: an illustrative mixed basket (`₹300`) is logged as 4 rows in one call, with `order_ref` `ORD-101` and `order_total_inr` `300`:
 
 | amount | category | channel | merchant | bucket |
 | --- | --- | --- | --- | --- |
-| 240 | `tobacco` | quick_commerce | Zepto | flex |
-| 90 | `food.snacks_drinks` | quick_commerce | Zepto | flex |
-| 23 | `health.medicines` | quick_commerce | Zepto | flex |
-| 13 | `fees_tips.delivery_handling` | quick_commerce | Zepto | flex |
+| 200 | `tobacco` | quick_commerce | Store A | flex |
+| 60 | `food.snacks_drinks` | quick_commerce | Store A | flex |
+| 25 | `health.medicines` | quick_commerce | Store A | flex |
+| 15 | `fees_tips.delivery_handling` | quick_commerce | Store A | flex |
 
 ### 4.2 Categories (fixed list; anything else is rejected)
 
@@ -99,7 +99,7 @@ Type `transfer`, with `amount_inr` allowed. `category` is required and is one of
 ### 4.4 Split and edge-case rules
 
 1. **A mixed charge** becomes one row per category, with one shared `order_ref`, logged in **one** `log_events` call. The rows must add up to the charge.
-2. **Fees and tips** each get their own `fees_tips` row. Example: Rapido on 7 Dec = ₹341 ride + ₹9 tip.
+2. **Fees and tips** each get their own `fees_tips` row. Example: ₹150 ride + ₹10 tip.
 3. **Discounts and wallet credit:** log what actually left the account.
 4. **A friend pays back:** log only your share. Put the full bill and the payback in `note`.
 5. **Duplicate alerts** with the same UPI ref: log once. The worker rejects a repeat `pay_ref`.
@@ -134,7 +134,7 @@ Type `transfer`, with `amount_inr` allowed. `category` is required and is one of
 5. **Migration (#77):** `mcp-server/scripts/migrate-spend.ts` (logic in `src/spend_migration.ts`). *(Done 2026-12-07.)*
    - `plan <events.json> <overrides.json> <outDir>`: no network. Label rules rename rows; `backfill/spend_overrides.json` holds splits and one-off picks (git-ignored: personal data). Writes `spend_migration_plan.json` and `spend_migration_review.md` to `backfill/`.
    - `apply <plan.json> --yes`: one `fix_event` per old row (void + `replacements`), token from `SA_MCP_TOKEN`, stops at the first error, safe to retry (fixed request ids). Needs the new worker deployed first.
-   - 7 Dec dry run: 254 rows → 254 calls, 278 new rows, ₹35,690.37, matching the old rows. Tracked tobacco goes from ₹2,754 to ₹4,454 (7 packs out of baskets). The 15 Nov ₹1,537.14 CRED electricity bill is `dewas_home` (owner, 7 Dec).
+   - Dry run: `254` old rows → `254` calls, `278` new rows, matching old totals after splitting mixed baskets and tagging `place` on housing/bills rows (exact figures archived locally out of tracked docs).
 6. `SKILL.md` and `agent_skill.dart` teach the new fields and rules. *(Done.)*
 7. The Google Sheet's Events tab gets the same values (#80). New columns are needed. *(To do: needs owner OK for the live sheet write.)*
 

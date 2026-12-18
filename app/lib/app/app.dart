@@ -71,6 +71,7 @@ class _StartingAgainAppState extends State<StartingAgainApp> {
         RepositoryProvider.value(value: d.auth),
         RepositoryProvider.value(value: d.events),
         RepositoryProvider.value(value: d.projects),
+        RepositoryProvider.value(value: d.reflect),
         RepositoryProvider.value(value: d.settings),
         RepositoryProvider.value(value: d.mcpTokens),
       ],
@@ -79,6 +80,7 @@ class _StartingAgainAppState extends State<StartingAgainApp> {
           events: d.events,
           settings: d.settings,
           projects: d.projects,
+          reflect: d.reflect,
           clock: d.clock,
         ),
         child: MaterialApp.router(

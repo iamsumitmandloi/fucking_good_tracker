@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type {
-  FirestoreClient,
-  FirestoreCommitmentDoc,
-  FirestoreEventDoc,
-  FirestoreProjectDoc,
+import {
+  decodeDoc,
+  encodeFields,
+  type FirestoreClient,
+  type FirestoreCommitmentDoc,
+  type FirestoreEventDoc,
+  type FirestoreJournalDoc,
+  type FirestorePrincipleDoc,
+  type FirestoreProfileFactDoc,
+  type FirestoreProfileSummaryDoc,
+  type FirestoreProjectDoc,
+  type FirestoreReviewDoc,
+  type FirestoreUserProfileDoc,
 } from './firestore.ts';
 import { handleMcpRpc, type TrackerBackend } from './mcp.ts';
 import { buildBrief } from './stats.ts';
@@ -15,11 +23,23 @@ import {
   handleOAuthToken,
   verifyOAuthAccessToken,
 } from './oauth.ts';
+import { handleViewerReflectAction } from './reflect.ts';
+import worker from './index.ts';
 
 class MemoryBackend implements TrackerBackend {
+  userProfiles = new Map<string, FirestoreUserProfileDoc>();
   events = new Map<string, FirestoreEventDoc[]>();
   commitments = new Map<string, FirestoreCommitmentDoc[]>();
   projects = new Map<string, FirestoreProjectDoc[]>();
+  journals = new Map<string, FirestoreJournalDoc[]>();
+  reviews = new Map<string, FirestoreReviewDoc[]>();
+  profileFacts = new Map<string, FirestoreProfileFactDoc[]>();
+  principles = new Map<string, FirestorePrincipleDoc[]>();
+  profileSummaries = new Map<string, FirestoreProfileSummaryDoc>();
+
+  async getUserProfile(uid: string): Promise<FirestoreUserProfileDoc | null> {
+    return this.userProfiles.get(uid) ?? null;
+  }
 
   async listEvents(uid: string): Promise<FirestoreEventDoc[]> {
     return this.events.get(uid) ?? [];
@@ -64,6 +84,68 @@ class MemoryBackend implements TrackerBackend {
     const list = (this.projects.get(uid) ?? []).filter((x) => x.id !== p.id);
     list.push(p);
     this.projects.set(uid, list);
+  }
+
+  async listJournals(uid: string): Promise<FirestoreJournalDoc[]> {
+    return this.journals.get(uid) ?? [];
+  }
+
+  async saveJournal(uid: string, j: FirestoreJournalDoc): Promise<void> {
+    const list = (this.journals.get(uid) ?? []).filter((x) => x.id !== j.id);
+    list.push(j);
+    this.journals.set(uid, list);
+  }
+
+  async deleteJournal(uid: string, id: string): Promise<void> {
+    this.journals.set(
+      uid,
+      (this.journals.get(uid) ?? []).filter((x) => x.id !== id),
+    );
+  }
+
+  async listReviews(uid: string): Promise<FirestoreReviewDoc[]> {
+    return this.reviews.get(uid) ?? [];
+  }
+
+  async saveReview(uid: string, r: FirestoreReviewDoc): Promise<void> {
+    const list = (this.reviews.get(uid) ?? []).filter((x) => x.id !== r.id);
+    list.push(r);
+    this.reviews.set(uid, list);
+  }
+
+  async listProfileFacts(uid: string): Promise<FirestoreProfileFactDoc[]> {
+    return this.profileFacts.get(uid) ?? [];
+  }
+
+  async saveProfileFact(uid: string, f: FirestoreProfileFactDoc): Promise<void> {
+    const list = (this.profileFacts.get(uid) ?? []).filter((x) => x.id !== f.id);
+    list.push(f);
+    this.profileFacts.set(uid, list);
+  }
+
+  async deleteProfileFact(uid: string, id: string): Promise<void> {
+    this.profileFacts.set(
+      uid,
+      (this.profileFacts.get(uid) ?? []).filter((x) => x.id !== id),
+    );
+  }
+
+  async listPrinciples(uid: string): Promise<FirestorePrincipleDoc[]> {
+    return this.principles.get(uid) ?? [];
+  }
+
+  async savePrinciple(uid: string, p: FirestorePrincipleDoc): Promise<void> {
+    const list = (this.principles.get(uid) ?? []).filter((x) => x.id !== p.id);
+    list.push(p);
+    this.principles.set(uid, list);
+  }
+
+  async getProfileSummary(uid: string): Promise<FirestoreProfileSummaryDoc | null> {
+    return this.profileSummaries.get(uid) ?? null;
+  }
+
+  async saveProfileSummary(uid: string, s: FirestoreProfileSummaryDoc): Promise<void> {
+    this.profileSummaries.set(uid, s);
   }
 }
 
@@ -1052,4 +1134,540 @@ test('prompts/list and prompts/get expose log_work and import_known_work', async
     ).content.text;
     assert.ok(text.includes('upsert_project'));
   }
+});
+
+test('POST /mcp rejects ?token= in URL and requires Authorization: Bearer header', async () => {
+  const secret = 'test-rsa-private-key-material';
+  const env = {
+    FIREBASE_PROJECT_ID: 'starting-again-tracker',
+    FIREBASE_DATABASE_ID: '(default)',
+    FIREBASE_WEB_API_KEY: 'AIzaTestKey',
+    FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      client_email: 'test@example.com',
+      private_key: secret,
+    }),
+  };
+
+  // Issue a valid OAuth access token via authorize + authorization_code exchange
+  const regRes = await handleOAuthRegister(
+    new Request('https://example.workers.dev/oauth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+      }),
+    }),
+    secret,
+    {},
+  );
+  const { client_id } = (await regRes.json()) as { client_id: string };
+  const fakeDb = {
+    resolveTokenUid: async () => 'uid_hdr',
+  } as unknown as FirestoreClient;
+  const postAuth = await handleOAuthAuthorizePost(
+    new Request('https://example.workers.dev/oauth/authorize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id,
+        redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+        saToken: 'sa_valid',
+      }),
+    }),
+    env,
+    secret,
+    fakeDb,
+    {},
+  );
+  const { redirectTo } = (await postAuth.json()) as { redirectTo: string };
+  const code = new URL(redirectTo).searchParams.get('code')!;
+  const tokRes = await handleOAuthToken(
+    new Request('https://example.workers.dev/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id,
+        redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+      }),
+    }),
+    secret,
+    {},
+  );
+  const { access_token } = (await tokRes.json()) as { access_token: string };
+
+  // 1. Query ?token= must be rejected (even if Authorization header is also sent)
+  const queryTokenRes = await worker.fetch(
+    new Request(`https://example.workers.dev/mcp?token=${encodeURIComponent(access_token)}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${access_token}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+    }),
+    env,
+  );
+  assert.equal(queryTokenRes.status, 400);
+
+  // 2. Query ?token= alone must also be rejected
+  const queryOnlyRes = await worker.fetch(
+    new Request('https://example.workers.dev/mcp?token=sa_legacy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize' }),
+    }),
+    env,
+  );
+  assert.equal(queryOnlyRes.status, 400);
+
+  // 3. Missing Authorization header returns 401
+  const missingAuthRes = await worker.fetch(
+    new Request('https://example.workers.dev/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'initialize' }),
+    }),
+    env,
+  );
+  assert.equal(missingAuthRes.status, 401);
+
+  // 4. Authorization: Bearer <token> succeeds
+  const okRes = await worker.fetch(
+    new Request('https://example.workers.dev/mcp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${access_token}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'initialize' }),
+    }),
+    env,
+  );
+  assert.equal(okRes.status, 200);
+  const body = (await okRes.json()) as { result?: { serverInfo?: { name?: string } } };
+  assert.equal(body.result?.serverInfo?.name, 'starting-again-mcp');
+});
+
+test('encodeFields and decodeDoc round-trip nested arrays and maps for Reflect docs', () => {
+  const doc = {
+    id: 'j_2026-12-16_1',
+    date: '2026-12-16',
+    mood: 5,
+    topics: ['breaks', 'job hunt'],
+    emptyList: [],
+    plan: { when: 'After lunch', then: 'open DSA for 20 min' },
+    transcript: [
+      { role: 'agent', text: 'how did the day go?', time: '23:40' },
+      { role: 'user', text: 'evening slid', time: null },
+    ],
+  };
+  const encoded = encodeFields(doc);
+  const decoded = decodeDoc<typeof doc>({ fields: encoded });
+  assert.deepEqual(decoded, doc);
+});
+
+test('initialize instructions include recap/save-once block and prompts include yap & daily_review', async () => {
+  const db = new MemoryBackend();
+  const initRes = await handleMcpRpc(
+    { jsonrpc: '2.0', id: 1, method: 'initialize' },
+    'u-r1',
+    db,
+    NOW,
+  );
+  const instructions = (initRes?.result as { instructions: string }).instructions;
+  for (const phrase of [
+    '**Let him finish first.** Whether he’s logging, yapping or doing a review, by chat or voice, save nothing while he’s talking. Listen and keep a running list.',
+    '**Recap, then save.**',
+    '**Read once.**',
+    '**Keep it light.**',
+    '**Old rules still hold:**',
+  ]) {
+    assert.ok(instructions.includes(phrase), `Missing instruction phrase: ${phrase}`);
+  }
+
+  const listRes = await handleMcpRpc(
+    { jsonrpc: '2.0', id: 2, method: 'prompts/list' },
+    'u-r1',
+    db,
+    NOW,
+  );
+  const names = (listRes?.result as { prompts: Array<{ name: string }> }).prompts.map((p) => p.name);
+  assert.ok(names.includes('yap'));
+  assert.ok(names.includes('daily_review'));
+
+  const yapPrompt = await handleMcpRpc(
+    { jsonrpc: '2.0', id: 3, method: 'prompts/get', params: { name: 'yap' } },
+    'u-r1',
+    db,
+    NOW,
+  );
+  const yapText = ((yapPrompt?.result as { messages: Array<{ content: { text: string } }> }).messages[0]).content.text;
+  assert.ok(yapText.includes('get_yap_context'));
+  assert.ok(yapText.includes('14416'));
+
+  const dailyPrompt = await handleMcpRpc(
+    { jsonrpc: '2.0', id: 4, method: 'prompts/get', params: { name: 'daily_review', arguments: { date: '2026-12-16' } } },
+    'u-r1',
+    db,
+    NOW,
+  );
+  const dailyText = ((dailyPrompt?.result as { messages: Array<{ content: { text: string } }> }).messages[0]).content.text;
+  assert.ok(dailyText.includes('2026-12-16'));
+  assert.ok(dailyText.includes('save_review'));
+});
+
+test('Reflect workflow: save_journal + cd marker, get_yap_context, save_review edit history, profile facts & principles', async () => {
+  const db = new MemoryBackend();
+  const t1 = new Date('2026-12-16T18:16:00.000Z');
+  const t2 = new Date('2026-12-17T04:10:00.000Z');
+  const call = (id: number, name: string, args: Record<string, unknown>, now = t1) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u-ref',
+      db,
+      now,
+    );
+  const parse = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+  const isErr = (r: unknown) => (r as { result: { isError?: boolean } }).result.isError === true;
+
+  // Reject audio fields in save_journal
+  assert.ok(isErr(await call(1, 'save_journal', {
+    date: '2026-12-15',
+    summary: 'Audio attempt',
+    audio_url: 'https://example.com/a.mp3',
+  })));
+
+  // Save Dec 15 yap (with a plan for Dec 16) + companion cd event
+  const j15 = parse(await call(2, 'save_journal', {
+    request_id: 'yap-2026-12-15',
+    date: '2026-12-15',
+    input: 'voice',
+    app: 'claude',
+    transcript: [
+      { role: 'agent', text: 'how did today go?' },
+      { role: 'user', text: 'evening slipped' },
+    ],
+    summary: 'Evening slipped after office.',
+    quotes: ['evening slipped'],
+    plan: { when: 'When I finish lunch', then: 'study 20 min' },
+    mood: 5,
+    topics: ['study', 'breaks'],
+    proposed_events: [{ text: 'Walked 20 min', status: 'pending' }],
+  }));
+  assert.equal(j15.cdEventAdded, true);
+  assert.equal(j15.deduplicated, false);
+  const events = await db.listEvents('u-ref');
+  assert.equal(events.filter((e) => e.type === 'cd' && e.label === j15.saved.id).length, 1);
+
+  // Retry same request_id must deduplicate without duplicating cd or journal
+  const j15Dup = parse(await call(3, 'save_journal', {
+    request_id: 'yap-2026-12-15',
+    date: '2026-12-15',
+    summary: 'Evening slipped after office.',
+  }));
+  assert.equal(j15Dup.deduplicated, true);
+  assert.equal((await db.listJournals('u-ref')).length, 1);
+
+  // Seed Dec 16 events: explicit 0 tea, explicit 0 study, no cigarettes logged (stays null)
+  await call(4, 'log_events', {
+    request_id: 'ev-16',
+    events: [
+      { date: '2026-12-15', time: '23:30', end_time: '07:30', type: 'sleep', qty: 8, unit: 'h' },
+      { date: '2026-12-16', type: 'tea', qty: 0 },
+      { date: '2026-12-16', type: 'study', qty: 0, unit: 'min', label: 'DSA' },
+      { date: '2026-12-16', type: 'job_action', label: 'interview', note: 'Acme' },
+    ],
+  });
+
+  // Principles: add verbatim and deduplicate
+  const pr1 = parse(await call(5, 'add_principle', {
+    text: 'Do the work fully, let go of the result.',
+    source: { type: 'yap', id: j15.saved.id, date: '2026-12-15' },
+  }));
+  const prDup = parse(await call(6, 'add_principle', {
+    text: 'Do the work fully, let go of the result.',
+  }));
+  assert.equal(prDup.deduplicated, true);
+  const prList = parse(await call(7, 'get_principles', {}));
+  assert.equal(prList.principles.length, 1);
+  assert.equal(prList.principles[0].id, pr1.saved.id);
+
+  // Profile facts: inferred guess cannot confirm automatically; user correction supersedes old guess
+  assert.ok(isErr(await call(8, 'propose_profile_fact', {
+    section: 'triggers',
+    text: 'Tea causes cigs',
+    kind: 'inferred',
+    confirmed_by_user: true,
+  })));
+  const guess = parse(await call(9, 'propose_profile_fact', {
+    section: 'triggers',
+    text: 'Tea causes cigs',
+    kind: 'inferred',
+    source: { type: 'yap', id: j15.saved.id, date: '2026-12-15' },
+  }));
+  assert.equal(guess.saved.status, 'proposed');
+
+  const correction = parse(await call(10, 'propose_profile_fact', {
+    section: 'triggers',
+    text: 'I go for the cig, tea is just there',
+    kind: 'stated',
+    supersedes_id: guess.saved.id,
+    source: { type: 'yap', id: j15.saved.id, date: '2026-12-15' },
+  }));
+  assert.equal(correction.saved.status, 'confirmed');
+  assert.equal(correction.retired.status, 'retired');
+  assert.equal(correction.retired.supersededBy, correction.saved.id);
+
+  const pendingGuess = parse(await call(11, 'propose_profile_fact', {
+    section: 'what_helps',
+    text: '20 min walk after dinner helps',
+    kind: 'inferred',
+    source: { type: 'review', date: '2026-12-15' },
+  }));
+
+  // Save a daily review for Dec 15, then edit it and verify createdAt preserved & editedAt updated
+  const rev1 = parse(await call(12, 'save_review', {
+    level: 'daily',
+    period: { start: '2026-12-15', end: '2026-12-15' },
+    body: 'First draft review.',
+    one_thing: 'Open DSA for 20 min after lunch.',
+    inputs: { event_count: 1, journal_ids: [j15.saved.id], lower_review_ids: [] },
+  }, t1));
+  assert.equal(rev1.saved.hasJournal, true);
+
+  const rev2 = parse(await call(13, 'save_review', {
+    level: 'daily',
+    period_start: '2026-12-15',
+    period_end: '2026-12-15',
+    body: 'Edited morning review.',
+    one_thing: 'Open DSA for 20 min after lunch.',
+    profile_summary: 'Flutter dev building habits steadily.',
+  }, t2));
+  assert.equal(rev2.saved.id, rev1.saved.id);
+  assert.equal(rev2.saved.createdAt, t1.toISOString());
+  assert.equal(rev2.saved.editedAt, t2.toISOString());
+  assert.equal(rev2.profileSummaryUpdated, true);
+
+  // Confirm pending guess via set_profile_fact_status
+  const confirmed = parse(await call(14, 'set_profile_fact_status', {
+    id: pendingGuess.saved.id,
+    status: 'confirmed',
+  }, t2));
+  assert.equal(confirmed.saved.status, 'confirmed');
+
+  // get_profile defaults to confirmed only; status='all' returns all 3
+  const profConfirmed = parse(await call(15, 'get_profile', {}));
+  assert.equal(profConfirmed.facts.length, 2);
+  assert.equal(profConfirmed.counts.confirmed, 2);
+  assert.equal(profConfirmed.counts.retired, 1);
+  assert.equal(profConfirmed.summary.text, 'Flutter dev building habits steadily.');
+
+  // get_yap_context for Dec 16 verifies zero vs null, yesterday plan, reviews, threads, yaps, confirmed profile, principles
+  const ctx = parse(await call(16, 'get_yap_context', { date: '2026-12-16' }, t2));
+  assert.equal(ctx.todaySoFar.tea, 0);
+  assert.equal(ctx.todaySoFar.studyMin, 0);
+  assert.equal(ctx.todaySoFar.cigarettes.count, null);
+  assert.equal(ctx.todaySoFar.sleep.hours, 8);
+  assert.equal(ctx.yesterdayPlan.fromDate, '2026-12-15');
+  assert.equal(ctx.recentDays.length, 1);
+  assert.equal(ctx.lastThreeYaps.length, 1);
+  assert.equal(ctx.profile.length, 2);
+  assert.ok(ctx.profile.every((f: { id: string }) => f.id !== guess.saved.id));
+  assert.equal(ctx.principles.length, 1);
+  assert.ok(ctx.openThreads.some((s: string) => s.includes('Walked 20 min')));
+});
+
+test('viewer reflect actions handle delete_journal + cd void, fact confirm/retire+correction, edit_fact, and delete_fact', async () => {
+  const db = new MemoryBackend();
+  const t1 = new Date('2026-12-18T10:00:00.000Z');
+  await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'save_journal',
+        arguments: {
+          request_id: 'vj-1',
+          date: '2026-12-17',
+          summary: 'To delete later',
+        },
+      },
+    },
+    'u-v',
+    db,
+    t1,
+  );
+  const jId = (await db.listJournals('u-v'))[0].id;
+  const delJ = await handleViewerReflectAction(
+    { action: 'delete_journal', id: jId },
+    'u-v',
+    db,
+    t1,
+  );
+  assert.equal(delJ.status, 200);
+  assert.equal((await db.listJournals('u-v')).length, 0);
+  const voids = (await db.listEvents('u-v')).filter((e) => e.type === 'void');
+  assert.equal(voids.length, 1);
+  assert.equal(voids[0].label, `cd_${jId}`);
+
+  const propRes = await handleMcpRpc(
+    {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'propose_profile_fact',
+        arguments: {
+          section: 'triggers',
+          text: 'Tea triggers smoking',
+          kind: 'inferred',
+          source: { type: 'yap', date: '2026-12-17' },
+        },
+      },
+    },
+    'u-v',
+    db,
+    t1,
+  );
+  const fId = JSON.parse(
+    ((propRes?.result as { content: Array<{ text: string }> }).content[0]).text,
+  ).saved.id;
+
+  // Retire with owner's correction text -> creates stated+confirmed replacement
+  const retireWithFix = await handleViewerReflectAction(
+    {
+      action: 'set_fact_status',
+      id: fId,
+      status: 'retired',
+      correction_text: 'I go for the cig, tea is just there',
+    },
+    'u-v',
+    db,
+    t1,
+  );
+  assert.equal(retireWithFix.status, 200);
+  const allFacts = await db.listProfileFacts('u-v');
+  assert.equal(allFacts.length, 2);
+  const newFact = allFacts.find((f) => f.id !== fId)!;
+  assert.equal(newFact.kind, 'stated');
+  assert.equal(newFact.status, 'confirmed');
+
+  // Edit fact text and then delete it
+  const editRes = await handleViewerReflectAction(
+    { action: 'edit_fact', id: newFact.id, text: 'Breaks trigger cigs, not tea' },
+    'u-v',
+    db,
+    t1,
+  );
+  assert.equal(editRes.status, 200);
+  assert.equal(
+    (await db.listProfileFacts('u-v')).find((f) => f.id === newFact.id)?.text,
+    'Breaks trigger cigs, not tea',
+  );
+
+  const delF = await handleViewerReflectAction(
+    { action: 'delete_fact', id: newFact.id },
+    'u-v',
+    db,
+    t1,
+  );
+  assert.equal(delF.status, 200);
+  assert.equal((await db.listProfileFacts('u-v')).length, 1);
+});
+
+test('Reflect MCP edge cases: get_yap_context midnight note, save_review sections/numbers, get_profile filters, set_profile_fact_status retire', async () => {
+  const db = new MemoryBackend();
+  // 20:00 UTC on Dec 17 = 01:30 IST on Dec 18 (< 04:00 IST triggers dayBoundaryNote)
+  const afterMidnightUtc = new Date('2026-12-17T20:00:00.000Z');
+  const call = (id: number, name: string, args: Record<string, unknown>) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u-edge',
+      db,
+      afterMidnightUtc,
+    );
+  const parse = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+  const isErr = (r: unknown) => (r as { result: { isError?: boolean } }).result.isError === true;
+
+  // get_yap_context with omitted date defaults to IST today & emits midnight boundary note
+  const ctxMidnight = parse(await call(1, 'get_yap_context', {}));
+  assert.equal(ctxMidnight.date, '2026-12-18');
+  assert.ok(String(ctxMidnight.dayBoundaryNote).includes('after midnight IST'));
+
+  // save_review with sections, numbers, lower_review_ids, and validation of reversed dates
+  assert.ok(
+    isErr(
+      await call(2, 'save_review', {
+        level: 'weekly',
+        period_start: '2026-12-14',
+        period_end: '2026-12-07',
+        body: 'bad',
+        one_thing: 'bad',
+      }),
+    ),
+  );
+  const wk = parse(
+    await call(3, 'save_review', {
+      level: 'weekly',
+      period_start: '2026-12-07',
+      period_end: '2026-12-13',
+      sections: [{ label: 'Numbers', text: 'Steady week' }],
+      numbers: { cigsAvg: 3.5, days: 7 },
+      body: 'Weekly arc stayed steady.',
+      one_thing: 'Protect morning focus.',
+      inputs: {
+        event_count: 25,
+        lower_review_ids: ['daily_2026-12-12_2026-12-12'],
+      },
+    }),
+  );
+  assert.equal(wk.saved.id, 'weekly_2026-12-07_2026-12-13');
+  assert.equal(wk.saved.sections.length, 1);
+  assert.equal(wk.saved.numbers.cigsAvg, 3.5);
+
+  // propose_profile_fact deduplication bumps timesSeen & merges evidence
+  const f1 = parse(
+    await call(4, 'propose_profile_fact', {
+      section: 'patterns',
+      text: 'Walk helps reset after work',
+      kind: 'inferred',
+      source: { type: 'review', id: wk.saved.id, date: '2026-12-13' },
+    }),
+  );
+  const f1Dup = parse(
+    await call(5, 'propose_profile_fact', {
+      section: 'patterns',
+      text: '  Walk helps reset after work ',
+      kind: 'inferred',
+      source: { type: 'yap', id: 'j-dec14', date: '2026-12-14' },
+    }),
+  );
+  assert.equal(f1Dup.deduplicated, true);
+  assert.equal(f1Dup.saved.timesSeen, 2);
+  assert.deepEqual(f1Dup.saved.evidence.sort(), [wk.saved.id, 'j-dec14'].sort());
+
+  // set_profile_fact_status retiring a fact + unknown id error
+  assert.ok(isErr(await call(6, 'set_profile_fact_status', { id: 'missing', status: 'retired' })));
+  const ret = parse(
+    await call(7, 'set_profile_fact_status', {
+      id: f1.saved.id,
+      status: 'retired',
+      retired_reason: 'No longer commutes daily',
+    }),
+  );
+  assert.equal(ret.saved.status, 'retired');
+  assert.equal(ret.saved.retiredReason, 'No longer commutes daily');
+
+  // get_profile status filters
+  const pProposed = parse(await call(8, 'get_profile', { status: 'proposed' }));
+  assert.equal(pProposed.facts.length, 0);
+  const pRetired = parse(await call(9, 'get_profile', { status: 'retired' }));
+  assert.equal(pRetired.facts.length, 1);
+  const pAll = parse(await call(10, 'get_profile', { status: 'all' }));
+  assert.equal(pAll.counts.retired, 1);
 });

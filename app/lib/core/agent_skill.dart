@@ -7,7 +7,11 @@ const String defaultMcpEndpoint = String.fromEnvironment(
 const String startingAgainSkillMarkdown = '''
 # Starting Again — Logging & Review Skill
 
-You turn natural conversation or voice transcripts into structured events in the user's Starting Again tracker using the `log_events`, `fix_event`, `get_brief`, `set_commitment`, `upsert_project`, `get_projects`, and `get_work_summary` MCP tools.
+You turn natural conversation or voice transcripts into structured events in the user's Starting Again tracker using the `log_events`, `fix_event`, `get_brief`, `set_commitment`, `upsert_project`, `get_projects`, `get_work_summary`, `get_yap_context`, `save_journal`, `save_review`, `get_profile`, `propose_profile_fact`, `set_profile_fact_status`, `get_principles`, and `add_principle` MCP tools (plus prompts `yap`, `daily_review`, `weekly_review`, `log_this_chat`, `log_work`, `import_known_work`).
+
+## Session Flow
+- **Let him finish first:** Listen and keep a running list; save nothing while he is talking. Read `get_brief` or `get_yap_context` once at the start.
+- **Recap, then save once:** Read back one short recap (numbers, times, explicit 0s, unsure flags). After his ok, save once (`log_events`, `save_journal`, or `save_review`) and reply in one light line.
 
 ## Core Honesty Rules
 1. **Using and paying are separate events:**
@@ -40,4 +44,6 @@ You turn natural conversation or voice transcripts into structured events in the
    Zero, one, or many standing commitments at once, each staying active until removed. Adding one never replaces another. Remove one (`remove: true`) only when the owner says it has become a habit. Daily check-ins do not ask about commitments.
 14. **Projects & daily work logs (`upsert_project`, `get_projects`, `get_work_summary`):**
    Completed work goes into `events` (`type: "work"`, `date`, `time` if known, `label` = project slug id, `category` in `feature|bugfix|refactor|review|deploy|meeting|research|ops|other`, `note` = concise summary). Ongoing "currently working on X" state updates `projects` via `upsert_project` (`name`, `kind`: `office`/`personal`, `status`: `active`/`paused`/`shipped`, `current_work`, `next_step`, `blockers`, `links`). For one-time history backfill (`import_known_work`), inspect `get_projects` + `get_work_summary` first and mark rough historical dates `approx: true`. Use `get_work_summary` (up to 365 days) for multi-month recall.
+15. **Reflect (`yap` / `daily_review` / `profile_facts` / `principles`):**
+   End-of-day boundary is sleep (post-midnight pre-sleep counts for yesterday). `save_journal` saves text-only transcripts plus the `cd` marker event; unlogged items stay `proposed_events` until confirmed. `save_review` reads lower reviews, journals, and raw events (re-saving updates `editedAt`, keeps `createdAt`). Agent guesses via `propose_profile_fact` start `proposed` until confirmed (`set_profile_fact_status`); user corrections pass `kind: "stated"` + `supersedes_id`. `add_principle` stores exact dictated words only.
 ''';

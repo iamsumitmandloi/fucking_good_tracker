@@ -31,6 +31,7 @@ enum AppIcons {
   body,
   work,
   notes,
+  reflect,
   more,
 }
 
@@ -376,6 +377,19 @@ List<Path> _paths(AppIcons icon) {
           ..close(),
         _line([9, 11, 15, 11]),
         _line([9, 15, 15, 15]),
+      ];
+    case AppIcons.reflect:
+      return [
+        Path()
+          ..moveTo(5, 4)
+          ..lineTo(15, 4)
+          ..arcToPoint(const Offset(19, 8), radius: const Radius.circular(4))
+          ..lineTo(19, 20)
+          ..lineTo(9, 20)
+          ..arcToPoint(const Offset(5, 16), radius: const Radius.circular(4))
+          ..close(),
+        _line([9, 9, 15, 9]),
+        _line([9, 13, 13, 13]),
       ];
     case AppIcons.more:
       return [
