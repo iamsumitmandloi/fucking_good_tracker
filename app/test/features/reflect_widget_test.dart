@@ -184,6 +184,18 @@ void main() {
       expect(find.text('Close laptop by 22:30 sharp.'), findsOneWidget);
       expect(find.text('Kept scope tight all afternoon.'), findsOneWidget);
 
+      // Verify review body & section prose use normal weight (not bold) while headers stay bold
+      final sectionText = tester.widget<SelectableText>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is SelectableText &&
+              w.data == 'Kept scope tight all afternoon.',
+        ),
+      );
+      expect(sectionText.style?.fontWeight, FontWeight.w400);
+      final sectionHeading = tester.widget<Text>(find.text('WHAT STOOD OUT'));
+      expect(sectionHeading.style?.fontWeight, FontWeight.w600);
+
       await tester.scrollUntilVisible(
         find.byKey(const Key('open-linked-yap')),
         120,
@@ -255,7 +267,7 @@ void main() {
       expect(find.textContaining('Half-yearly'), findsNothing);
       expect(find.textContaining('Yearly'), findsNothing);
 
-      // Switch to Weekly to verify Sheet migration indicator.
+      // Switch to Weekly to verify Sheet migration indicator and "Migrated from sheet" meta without fake time.
       await tester.tap(
         find.byKey(const Key('metric-chip-review-level-weekly')),
       );
@@ -264,6 +276,13 @@ void main() {
         find.text('Migrated from the old Google Sheet — preserved verbatim.'),
         findsOneWidget,
       );
+      expect(find.text('Migrated from sheet'), findsOneWidget);
+      final sheetBody = tester.widget<SelectableText>(
+        find.byWidgetPredicate(
+          (w) => w is SelectableText && w.data == 'Sheet weekly review body.',
+        ),
+      );
+      expect(sheetBody.style?.fontWeight, FontWeight.w400);
 
       // Switch back to Daily and click "Open the yap it used".
       await tester.tap(find.byKey(const Key('metric-chip-review-level-daily')));
@@ -384,6 +403,8 @@ void main() {
       expect(find.text('Bring smoking down to 0 cigarettes.'), findsNothing);
 
       // Check History contains both seeded retired item and replaced guess.
+      await tester.ensureVisible(find.byKey(const Key('me-subtab-history')));
+      await h.settle(tester);
       await tester.tap(find.byKey(const Key('me-subtab-history')));
       await h.settle(tester);
       expect(

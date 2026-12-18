@@ -58,10 +58,26 @@ test('buildReviewMigrationPlan normalizes levels, keeps text verbatim, and detec
   assert.equal(calls[2].id, 'monthly_2026-11-11_2026-11-30');
   assert.equal(calls[0].migrated_from_sheet, true);
   assert.equal(calls[0].has_journal, false);
+  assert.equal(calls[0].written_at, null);
   assert.equal(calls[0].sections[0].text, 'Sample metrics line.');
 
   const md = reviewPlanToMarkdown(calls, errors);
   assert.ok(md.includes('1 weekly, 1 biweekly, 1 monthly'));
+  assert.ok(md.includes('migrated from sheet'));
+
+  // Real timestamp preserved when Sheet cell contains a time component
+  const { calls: withTs } = buildReviewMigrationPlan([
+    {
+      _row: 9,
+      Level: 'Weekly',
+      'Period start': '2026-12-14',
+      'Period end': '2026-12-20',
+      'Created at': '2026-12-21T08:15:00Z',
+      Numbers: 'Sample.',
+      'One change for next period': 'Keep steady.',
+    },
+  ]);
+  assert.equal(withTs[0].written_at, '2026-12-21T08:15:00.000Z');
 });
 
 test('save_review executes migrated sheet calls idempotently', async () => {

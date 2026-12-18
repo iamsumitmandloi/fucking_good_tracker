@@ -1671,3 +1671,88 @@ test('Reflect MCP edge cases: get_yap_context midnight note, save_review section
   const pAll = parse(await call(10, 'get_profile', { status: 'all' }));
   assert.equal(pAll.counts.retired, 1);
 });
+
+test('get_reviews filters by level, period overlap, newest first, and weekly_review references get_reviews', async () => {
+  const db = new MemoryBackend();
+  const t1 = new Date('2026-12-18T10:00:00.000Z');
+  const call = (id: number, name: string, args: Record<string, unknown>) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u-rev',
+      db,
+      t1,
+    );
+  const parse = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+  const isErr = (r: unknown) => (r as { result: { isError?: boolean } }).result.isError === true;
+
+  await call(1, 'save_review', {
+    level: 'daily',
+    period_start: '2026-12-06',
+    period_end: '2026-12-06',
+    body: 'Daily Dec 6.',
+    one_thing: 'Sleep earlier.',
+  });
+  await call(2, 'save_review', {
+    level: 'daily',
+    period_start: '2026-12-09',
+    period_end: '2026-12-09',
+    body: 'Daily Dec 9.',
+    one_thing: 'Walk 20 min.',
+  });
+  await call(3, 'save_review', {
+    level: 'weekly',
+    period_start: '2026-12-07',
+    period_end: '2026-12-13',
+    written_at: null,
+    migrated_from_sheet: true,
+    sections: [{ label: 'NUMBERS', text: '7 days.' }],
+    body: 'Weekly Dec 7-13.',
+    one_thing: 'Cut afternoon cig.',
+  });
+  await call(4, 'save_review', {
+    level: 'biweekly',
+    period_start: '2026-11-23',
+    period_end: '2026-12-06',
+    body: 'Biweekly ending Dec 6.',
+    one_thing: 'Keep bedtime steady.',
+  });
+
+  // Unfiltered sorted newest first by period_end desc
+  const all = parse(await call(5, 'get_reviews', {}));
+  assert.equal(all.reviews.length, 4);
+  assert.equal(all.reviews[0].id, 'weekly_2026-12-07_2026-12-13');
+  assert.equal(all.reviews[0].written_at, null);
+  assert.equal(all.reviews[0].migrated_from_sheet, true);
+  assert.deepEqual(all.reviews[0].period, { start: '2026-12-07', end: '2026-12-13' });
+  assert.equal(all.reviews[0].one_thing, 'Cut afternoon cig.');
+  assert.equal(all.reviews[0].sections.length, 1);
+
+  // Filter by level + period overlap (2026-12-07..2026-12-13 overlaps only Dec 9 daily)
+  const weekDaily = parse(
+    await call(6, 'get_reviews', {
+      level: 'daily',
+      from: '2026-12-07',
+      to: '2026-12-13',
+    }),
+  );
+  assert.equal(weekDaily.reviews.length, 1);
+  assert.equal(weekDaily.reviews[0].id, 'daily_2026-12-09_2026-12-09');
+
+  // Limit + reversed range rejection
+  const limited = parse(await call(7, 'get_reviews', { limit: 2 }));
+  assert.equal(limited.returned, 2);
+  assert.equal(limited.totalMatched, 4);
+  assert.ok(isErr(await call(8, 'get_reviews', { from: '2026-12-15', to: '2026-12-01' })));
+  assert.ok(isErr(await call(9, 'get_reviews', { level: 'hourly' })));
+
+  // weekly_review prompt tells agent to call get_reviews
+  const wkPrompt = await handleMcpRpc(
+    { jsonrpc: '2.0', id: 10, method: 'prompts/get', params: { name: 'weekly_review' } },
+    'u-rev',
+    db,
+    t1,
+  );
+  const wkText = ((wkPrompt?.result as { messages: Array<{ content: { text: string } }> }).messages[0]).content.text;
+  assert.ok(wkText.includes('get_reviews'));
+});

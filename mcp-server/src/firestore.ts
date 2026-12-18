@@ -132,7 +132,7 @@ export interface FirestoreReviewDoc {
   level: ReviewLevel;
   periodStart: string;
   periodEnd: string;
-  writtenAt: string;
+  writtenAt: string | null;
   writtenBy: string;
   body: string;
   sections?: ReviewSection[] | null;

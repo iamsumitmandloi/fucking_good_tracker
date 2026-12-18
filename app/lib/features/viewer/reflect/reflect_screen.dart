@@ -244,7 +244,7 @@ class _ReviewListTile extends StatelessWidget {
         : (review.sections.isNotEmpty
               ? review.sections.first.text
               : review.body.trim());
-    final time = writtenClockIst(review.writtenAt ?? review.createdAt);
+    final time = reviewListClock(review);
 
     return AppCard(
       key: Key('review-row-${review.id}'),

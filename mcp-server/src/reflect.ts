@@ -70,7 +70,7 @@ export const PROPOSED_EVENT_STATUSES = new Set<ProposedEventStatus>([
 ]);
 
 export const SERVER_INSTRUCTIONS =
-  'Starting Again rules: (1) Separate consumption and payment into two rows; amount_inr ONLY on type="spend" or "transfer"; spend category from the fixed list (see log_events). (2) Buying a pack != consuming. (3) Never log future plans. (4) Missing is never 0; use approx=true for estimates. (5) Use fix_event to void+replace. (6) Use get_brief / get_work_summary for low-token summaries. (7) Completed work goes in events (type="work", label=projectId, category); ongoing "currently working on" state goes in projects via upsert_project.\n\n' +
+  'Starting Again rules: (1) Separate consumption and payment into two rows; amount_inr ONLY on type="spend" or "transfer"; spend category from the fixed list (see log_events). (2) Buying a pack != consuming. (3) Never log future plans. (4) Missing is never 0; use approx=true for estimates. (5) Use fix_event to void+replace. (6) Use get_brief / get_work_summary / get_reviews for low-token summaries. (7) Completed work goes in events (type="work", label=projectId, category); ongoing "currently working on" state goes in projects via upsert_project.\n\n' +
   '**Let him finish first.** Whether he’s logging, yapping or doing a review, by chat or voice, save nothing while he’s talking. Listen and keep a running list.\n\n' +
   '**Recap, then save.** When he’s done, read back one short recap: every item with its number and time, zeros said as 0, anything you’re unsure of marked as unsure. Wait for his ok or fixes. Then save once: all events in a single log_events call, the yap in one save_journal call, a review in one save_review call. Never one call per item.\n\n' +
   '**Read once.** One get_brief or get_yap_context at the start. Don’t call it again mid-conversation unless he asks.\n\n' +
@@ -107,7 +107,7 @@ export function buildDailyReviewPrompt(targetDate?: string): string {
     ? `Target date (yesterday): ${targetDate}.`
     : 'Target date: yesterday (IST).';
   return (
-    `Write yesterday’s daily review for Sumit (~120 words). ${dateLine} Read yesterday’s events, yesterday’s journal entry if there is one, the day before’s review and plan, and his confirmed profile facts (call get_yap_context for that date).\n\n` +
+    `Write yesterday’s daily review for Sumit (~120 words). ${dateLine} Call get_yap_context for that date (and get_reviews(level="daily") / get_reviews(level="weekly", limit=2) if more prior reviews are needed) to read yesterday’s events, yesterday’s journal entry if there is one, earlier daily reviews and plan, and his confirmed profile facts.\n\n` +
     'Format:\n' +
     '- **Numbers:** each item against its budget, 0 shown as 0, not logged as a dash.\n' +
     '- **What happened:** from the journal, using his words in quotes. If there was no yap, write “no journal” and don’t guess reasons.\n' +
@@ -726,14 +726,23 @@ export function normalizeReviewArgs(
     cleanStr(args.id, 128) ?? `${level}_${periodStart}_${periodEnd}`;
   const prev = existing.find((r) => r.id === id);
 
+  const migratedFromSheet = Boolean(
+    args.migrated_from_sheet ?? args.migratedFromSheet ?? prev?.migratedFromSheet,
+  );
+  const explicitNullWrittenAt =
+    args.written_at === null || args.writtenAt === null;
+  const writtenAt = explicitNullWrittenAt
+    ? null
+    : cleanStr(args.written_at ?? args.writtenAt, 64) ??
+      (migratedFromSheet ? null : nowIso);
+
   return {
     review: {
       id,
       level,
       periodStart,
       periodEnd,
-      writtenAt:
-        cleanStr(args.written_at ?? args.writtenAt, 64) ?? nowIso,
+      writtenAt,
       writtenBy:
         cleanStr(args.written_by ?? args.writtenBy, 64) ?? 'agent',
       body,
@@ -742,9 +751,7 @@ export function normalizeReviewArgs(
       oneThing,
       hasJournal,
       inputs,
-      migratedFromSheet: Boolean(
-        args.migrated_from_sheet ?? args.migratedFromSheet ?? prev?.migratedFromSheet,
-      ),
+      migratedFromSheet,
       createdAt: prev?.createdAt ?? nowIso,
       editedAt: nowIso,
     },
@@ -1141,4 +1148,87 @@ export async function handleViewerReflectAction(
   }
 
   return { status: 400, data: { error: `Unsupported action: ${action ?? ''}` } };
+}
+
+export function queryReviews(
+  reviews: FirestoreReviewDoc[],
+  args: Record<string, unknown>,
+): {
+  result?: {
+    totalMatched: number;
+    returned: number;
+    reviews: Array<Record<string, unknown>>;
+  };
+  error?: string;
+} {
+  let levelFilter: ReviewLevel | null = null;
+  if (args.level !== undefined && args.level !== null && String(args.level).trim() !== '') {
+    const raw = cleanKey(args.level)?.replace(/-/g, '') ?? '';
+    if (!REVIEW_LEVELS.has(raw as ReviewLevel)) {
+      return {
+        error: `level must be one of ${Array.from(REVIEW_LEVELS).join(', ')}`,
+      };
+    }
+    levelFilter = raw as ReviewLevel;
+  }
+
+  const from = cleanStr(args.from, 10);
+  if (from !== null && !DATE_RE.test(from)) {
+    return { error: 'from must be yyyy-MM-dd (IST)' };
+  }
+  const to = cleanStr(args.to, 10);
+  if (to !== null && !DATE_RE.test(to)) {
+    return { error: 'to must be yyyy-MM-dd (IST)' };
+  }
+  if (from && to && from > to) {
+    return { error: 'from must be <= to' };
+  }
+
+  let limit = 20;
+  if (args.limit !== undefined && args.limit !== null) {
+    if (typeof args.limit !== 'number' || !Number.isFinite(args.limit) || args.limit < 1) {
+      return { error: 'limit must be a positive integer (1..100)' };
+    }
+    limit = Math.min(100, Math.floor(args.limit));
+  }
+
+  const filtered = reviews
+    .filter((r) => {
+      if (levelFilter && r.level !== levelFilter) return false;
+      if (from && r.periodEnd < from) return false;
+      if (to && r.periodStart > to) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const endCmp = b.periodEnd.localeCompare(a.periodEnd);
+      if (endCmp !== 0) return endCmp;
+      const startCmp = b.periodStart.localeCompare(a.periodStart);
+      if (startCmp !== 0) return startCmp;
+      return (b.writtenAt ?? b.createdAt ?? '').localeCompare(
+        a.writtenAt ?? a.createdAt ?? '',
+      );
+    });
+
+  const picked = filtered.slice(0, limit).map((r) => ({
+    id: r.id,
+    level: r.level,
+    period: { start: r.periodStart, end: r.periodEnd },
+    written_at: r.writtenAt ?? null,
+    written_by: r.writtenBy,
+    body: r.body,
+    one_thing: r.oneThing,
+    sections: r.sections ?? [],
+    numbers: r.numbers ?? null,
+    has_journal: r.hasJournal,
+    inputs: r.inputs,
+    migrated_from_sheet: Boolean(r.migratedFromSheet),
+  }));
+
+  return {
+    result: {
+      totalMatched: filtered.length,
+      returned: picked.length,
+      reviews: picked,
+    },
+  };
 }

@@ -1,7 +1,15 @@
 # PROGRESS
 
 **Current branch:** `feat/firebase-web-mcp` (`feat/reflect-v1` merged).
-**Current phase:** Reflect v1 shipped (`2026-12-18`) — Worker, Firestore rules/indexes, Hosting, and 8 Sheet reviews all live.
+**Current phase:** Reflect v1 follow-up fixes shipped (`2026-12-18`) — added `get_reviews`, updated review prompts/docs, handled nullable migrated `written_at`, and switched Reflect prose to normal weight.
+
+## 2026-12-18: Reflect v1 Follow-up (`get_reviews`, prompts, nullable migrated `written_at`, normal-weight body prose)
+- **MCP `get_reviews` & review prompts ([`mcp-server/src/reflect.ts`](mcp-server/src/reflect.ts), [`mcp.ts`](mcp-server/src/mcp.ts), [`skills/starting-again/SKILL.md`](skills/starting-again/SKILL.md), [`agent_skill.dart`](app/lib/core/agent_skill.dart)):**
+  - Added read-only `get_reviews(level?, from?, to?, limit?)` filtering by cadence level and period overlap, newest first (default `limit: 20`), and updated `weekly_review`, `daily_review`, `get_yap_context`, `save_review`, `SERVER_INSTRUCTIONS`, and SKILL docs so every review level reads lower reviews via `get_reviews` alongside raw events/yaps.
+- **Nullable migrated `written_at` & readable body typography ([`review_migration.ts`](mcp-server/src/review_migration.ts), [`firestore.ts`](mcp-server/src/firestore.ts), [`app/lib/features/viewer/reflect/`](app/lib/features/viewer/reflect/)):**
+  - Stopped synthesizing fake `17:30 IST` timestamps in `buildReviewMigrationPlan` when a Sheet row only has a date (`written_at: null` unless a real timestamp is present; existing live migrated docs left intact per owner); [`ReviewDetailBody`](app/lib/features/viewer/reflect/reflect_details.dart) / `_ReviewListTile` show `'Migrated from sheet'` instead of falling back to `createdAt` when `writtenAt == null`.
+  - Added `reflectProseStyle` (`FontWeight.w400`, `height: 1.45`) so review bodies, sections, yap summaries, quotes, and Me facts render in normal weight while section labels stay bold.
+- **Verified (`2026-12-18`):** `mcp-server/`: `npm run typecheck` clean, `npm test` (`33 passed, 0 failed`); `app/`: `dart format` (`89 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`90 passed, 14 skipped`).
 
 ## 2026-12-18: Reflect v1 — Phase 6 (Verification, Live Rollout & Spec Audit)
 - **Full MCP tool & viewer edge coverage (`mcp-server/src/mcp.test.ts`, `app/test/features/reflect_widget_test.dart`):**

@@ -66,6 +66,31 @@ String? writtenClockIst(DateTime? utc) {
   return formatTime(utc.toUtc().add(istOffset));
 }
 
+String reviewMetaLine(Review r) {
+  if (r.migratedFromSheet && r.writtenAt == null) {
+    return 'Migrated from sheet';
+  }
+  final writtenAtText = writtenTimeMeta(r.writtenAt ?? r.createdAt);
+  final parts = <String>[
+    if (writtenAtText.isNotEmpty) 'Written $writtenAtText',
+    if (r.writtenBy.trim().isNotEmpty) 'by ${r.writtenBy}',
+  ];
+  return parts.join(' ');
+}
+
+String? reviewListClock(Review r) {
+  if (r.writtenAt != null) return writtenClockIst(r.writtenAt);
+  if (r.migratedFromSheet) return null;
+  return writtenClockIst(r.createdAt);
+}
+
+TextStyle reflectProseStyle(BuildContext context, {Color? color}) =>
+    context.text.body.copyWith(
+      fontWeight: FontWeight.w400,
+      height: 1.45,
+      color: color ?? context.colors.text,
+    );
+
 Review? dailyReviewFor(List<Review> reviews, String date) {
   for (final r in reviews) {
     if (r.level == ReviewLevel.daily && r.periodEnd == date) return r;
@@ -380,10 +405,7 @@ class OneThingBanner extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          SelectableText(
-            text,
-            style: context.text.body.copyWith(color: c.text),
-          ),
+          SelectableText(text, style: reflectProseStyle(context)),
         ],
       ),
     );
@@ -408,10 +430,7 @@ class QuoteBlock extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SelectableText(
-            text,
-            style: context.text.body.copyWith(color: c.text),
-          ),
+          SelectableText(text, style: reflectProseStyle(context)),
           if (footer != null) ...[const SizedBox(height: 6), footer!],
         ],
       ),

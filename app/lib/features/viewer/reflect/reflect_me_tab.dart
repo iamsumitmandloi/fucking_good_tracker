@@ -192,7 +192,7 @@ class _ReflectMeTabState extends State<ReflectMeTab> {
                   widget.summary!.text.trim().isNotEmpty)
                 SelectableText(
                   widget.summary!.text.trim(),
-                  style: context.text.body.copyWith(color: c.text),
+                  style: reflectProseStyle(context),
                 )
               else
                 Text(
@@ -344,10 +344,7 @@ class _ReflectMeTabState extends State<ReflectMeTab> {
                         ),
                       ),
                       const SizedBox(height: 6),
-                      Text(
-                        f.text,
-                        style: context.text.body.copyWith(color: c.text),
-                      ),
+                      Text(f.text, style: reflectProseStyle(context)),
                       if (f.evidence.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Text(
@@ -561,10 +558,7 @@ class _ConfirmedFactRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SelectableText(
-            fact.text,
-            style: context.text.body.copyWith(color: c.text),
-          ),
+          SelectableText(fact.text, style: reflectProseStyle(context)),
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,

@@ -25,6 +25,7 @@ import {
   normalizePrincipleArgs,
   normalizeProposeFactArgs,
   normalizeReviewArgs,
+  queryReviews,
 } from './reflect.ts';
 import {
   BUCKETS,
@@ -598,7 +599,7 @@ const TOOLS = [
   {
     name: 'get_yap_context',
     description:
-      'Read once at the start of a yap or daily review. Returns today so far (zeros as 0, missing as null), yesterday’s plan, last 7 daily reviews, open threads, last 3 yap summaries, confirmed profile facts (up to 30, excluding proposed/retired), and all principles.',
+      'Read once at the start of a yap or daily review. Returns today so far (zeros as 0, missing as null), yesterday’s plan, last 7 daily reviews (use get_reviews for higher review levels or older date ranges), open threads, last 3 yap summaries, confirmed profile facts (up to 30, excluding proposed/retired), and all principles.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -669,7 +670,7 @@ const TOOLS = [
   {
     name: 'save_review',
     description:
-      'Call once, at the end, after reading lower reviews + raw events + journals (and getting his ok). Saves or edits a review at any level (daily through yearly), keeping createdAt and updating editedAt.',
+      'Call once, at the end, after calling get_reviews for lower-level reviews + get_brief/get_yap_context for raw events and journals (and getting his ok). Saves or edits a review at any level (daily through yearly), keeping createdAt and updating editedAt.',
     inputSchema: {
       type: 'object',
       required: ['level', 'body', 'one_thing'],
@@ -687,7 +688,7 @@ const TOOLS = [
         period_end: { type: 'string', description: 'yyyy-MM-dd (IST)' },
         body: { type: 'string' },
         one_thing: { type: 'string' },
-        written_at: { type: 'string' },
+        written_at: { type: ['string', 'null'] },
         written_by: { type: 'string' },
         has_journal: { type: 'boolean' },
         sections: {
@@ -715,6 +716,36 @@ const TOOLS = [
         profile_summary: {
           type: 'string',
           description: 'Optional: during monthly reviews, rewrite profile/summary from confirmed facts only.',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_reviews',
+    description:
+      'Read stored reviews across any level (daily through yearly), filtered by optional level and period overlap (from/to yyyy-MM-dd IST), newest first. Default limit 20. Read-only. Every review level (weekly, biweekly, monthly, quarterly, halfyearly, yearly) must call this to read lower-level reviews + prior reviews alongside get_brief/get_yap_context.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        level: {
+          type: 'string',
+          enum: Array.from(REVIEW_LEVELS),
+          description: 'Optional review cadence filter.',
+        },
+        from: {
+          type: 'string',
+          description: 'Optional yyyy-MM-dd (IST) lower bound; matches reviews whose period_end >= from.',
+        },
+        to: {
+          type: 'string',
+          description: 'Optional yyyy-MM-dd (IST) upper bound; matches reviews whose period_start <= to.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 20,
+          description: 'Max reviews returned newest first (default 20).',
         },
       },
     },
@@ -899,7 +930,8 @@ export async function handleMcpRpc(
           },
           {
             name: 'weekly_review',
-            description: 'Fetch get_brief and deliver an honest weekly review with receipts.',
+            description:
+              'Fetch get_brief, get_reviews (daily lower reviews + prior weekly), and get_yap_context for yaps, then save an honest review via save_review.',
           },
         ],
       },
@@ -921,7 +953,7 @@ export async function handleMcpRpc(
         : name === 'daily_review'
           ? buildDailyReviewPrompt(argDate)
           : name === 'weekly_review'
-            ? 'Call get_brief(days=7), highlight patterns, call out missing_dates honestly without guilt, review each of activeCommitments, read the lower daily reviews and yaps as well as raw events, and propose one optional change via set_commitment (and save via save_review).'
+            ? 'Call get_brief(days=7) for raw events + activeCommitments, call get_reviews(level="daily", from=..., to=...) to read every daily review in the week plus get_reviews(level="weekly", limit=2) for prior weekly context (and higher cadences read their lower levels via get_reviews), and call get_yap_context when yaps exist. Highlight patterns as correlations (never causes), call out missing_dates honestly without guilt, review each of activeCommitments, propose one optional change via set_commitment, and save via save_review(level="weekly").'
             : name === 'log_work'
               ? 'Call get_projects first to match existing project IDs. From our session/message, separate (1) COMPLETED work -> log_events (type="work", date yyyy-MM-dd IST, time HH:mm if known, label=projectId, category in feature|bugfix|refactor|review|deploy|meeting|research|ops|other, note=concise summary) and (2) ONGOING work / next step -> upsert_project (current_work, next_step). Preview 1 line each; after confirmation, save with a unique request_id. Never log plans as completed work events.'
               : name === 'import_known_work'
@@ -1311,6 +1343,15 @@ export async function handleMcpRpc(
           saved: review,
           ...(profileSummaryUpdated ? { profileSummaryUpdated: true } : {}),
         });
+      }
+
+      if (toolName === 'get_reviews') {
+        const reviews = await backend.listReviews(uid);
+        const q = queryReviews(reviews, args);
+        if (q.error || !q.result) {
+          return toolError(id, q.error ?? 'Invalid review query');
+        }
+        return toolOk(id, q.result);
       }
 
       if (toolName === 'get_profile') {

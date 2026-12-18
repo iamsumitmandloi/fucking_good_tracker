@@ -21,7 +21,7 @@ export interface SaveReviewCall {
   level: ReviewLevel;
   period_start: string;
   period_end: string;
-  written_at: string;
+  written_at: string | null;
   written_by: string;
   body: string;
   sections: ReviewSection[];
@@ -37,6 +37,7 @@ export interface SaveReviewCall {
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const REAL_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
 
 function clean(v: unknown): string {
   return v === null || v === undefined ? '' : String(v).trim();
@@ -101,9 +102,9 @@ export function buildReviewMigrationPlan(rows: SheetReviewRow[]): {
       .map(([label, text]) => ({ label, text }));
 
     const body = sections.map((s) => `${s.label}\n${s.text}`).join('\n\n');
-    const writtenAt = DATE_RE.test(createdAt)
-      ? `${createdAt}T12:00:00.000Z`
-      : `${periodEnd}T12:00:00.000Z`;
+    const writtenAt = REAL_TIMESTAMP_RE.test(createdAt)
+      ? new Date(createdAt).toISOString()
+      : null;
     const checkInLower = clean(r['Check-in input']).toLowerCase();
     const hasJournal =
       checkInLower.length > 0 && !checkInLower.startsWith('none');
@@ -158,8 +159,9 @@ export function reviewPlanToMarkdown(
   );
   for (const c of calls) {
     const safeOne = c.one_thing.replace(/\|/g, '\\|');
+    const writtenCol = c.written_at ? c.written_at.slice(0, 10) : 'migrated from sheet';
     lines.push(
-      `| \`${c.id}\` | ${c.level} | ${c.period_start} → ${c.period_end} | ${c.written_at.slice(0, 10)} | ${c.sections.length} | ${safeOne} |`,
+      `| \`${c.id}\` | ${c.level} | ${c.period_start} → ${c.period_end} | ${writtenCol} | ${c.sections.length} | ${safeOne} |`,
     );
   }
   lines.push('');

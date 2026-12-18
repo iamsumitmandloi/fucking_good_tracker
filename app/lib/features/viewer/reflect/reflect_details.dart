@@ -31,11 +31,7 @@ class ReviewDetailBody extends StatelessWidget {
       for (final jid in review.inputs.journalIds)
         ?findJournalById(journals, jid),
     ];
-    final writtenAtText = writtenTimeMeta(review.writtenAt ?? review.createdAt);
-    final metaParts = <String>[
-      if (writtenAtText.isNotEmpty) 'Written $writtenAtText',
-      if (review.writtenBy.trim().isNotEmpty) 'by ${review.writtenBy}',
-    ];
+    final metaLine = reviewMetaLine(review);
     final oneThingLabel = review.level == ReviewLevel.daily
         ? 'ONE THING FOR TODAY'
         : 'ONE THING CARRIED FORWARD';
@@ -72,9 +68,9 @@ class ReviewDetailBody extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(reviewPeriodLabel(review), style: context.text.h2),
-              if (metaParts.isNotEmpty) ...[
+              if (metaLine.isNotEmpty) ...[
                 const SizedBox(height: 4),
-                Text(metaParts.join(' '), style: small(context, dim: true)),
+                Text(metaLine, style: small(context, dim: true)),
               ],
             ],
           ),
@@ -103,7 +99,7 @@ class ReviewDetailBody extends StatelessWidget {
           VCard(
             child: SelectableText(
               review.body.trim(),
-              style: context.text.body.copyWith(color: c.text),
+              style: reflectProseStyle(context),
             ),
           ),
         ],
@@ -129,7 +125,7 @@ class ReviewDetailBody extends StatelessWidget {
                         const SizedBox(height: 4),
                         SelectableText(
                           sec.text,
-                          style: context.text.body.copyWith(color: c.text),
+                          style: reflectProseStyle(context),
                         ),
                       ],
                     ),
@@ -340,7 +336,7 @@ class _YapDetailBodyState extends State<YapDetailBody> {
               const SizedBox(height: 6),
               SelectableText(
                 j.summary.trim().isEmpty ? 'No summary saved.' : j.summary,
-                style: context.text.body.copyWith(color: c.text),
+                style: reflectProseStyle(context),
               ),
             ],
           ),

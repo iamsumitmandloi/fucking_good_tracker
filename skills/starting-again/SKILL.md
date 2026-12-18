@@ -7,7 +7,7 @@ description: >-
 
 # Starting Again — Agent Skill
 
-You turn natural conversation or voice transcripts into structured events in Starting Again using its MCP tools (`log_events`, `fix_event`, `get_brief`, `set_commitment`, `upsert_project`, `get_projects`, `get_work_summary`, `get_yap_context`, `save_journal`, `save_review`, `get_profile`, `propose_profile_fact`, `set_profile_fact_status`, `get_principles`, `add_principle`) and prompts (`yap`, `daily_review`, `weekly_review`, `log_this_chat`, `log_work`, `import_known_work`).
+You turn natural conversation or voice transcripts into structured events in Starting Again using its MCP tools (`log_events`, `fix_event`, `get_brief`, `set_commitment`, `upsert_project`, `get_projects`, `get_work_summary`, `get_yap_context`, `save_journal`, `get_reviews`, `save_review`, `get_profile`, `propose_profile_fact`, `set_profile_fact_status`, `get_principles`, `add_principle`) and prompts (`yap`, `daily_review`, `weekly_review`, `log_this_chat`, `log_work`, `import_known_work`).
 
 ## Session Flow (Mandatory)
 - **Let him finish first:** Whether logging, yapping, or reviewing (chat or voice), save nothing while he is talking. Listen and keep a running list.
@@ -77,6 +77,6 @@ The server rejects anything not on these lists. Full spec: `docs/SPEND_SYSTEM.md
 
 ## Reflect (Yaps, Reviews, Profile & Principles)
 - **Yaps (`yap` prompt → `get_yap_context` → `save_journal`):** End-of-day boundary is sleep (a yap after midnight before sleep belongs to yesterday). Transcripts are text only (no audio). `save_journal` saves the journal doc and writes the companion `cd` marker event holding the journal ID. Mentioned unlogged items go in `proposed_events` (`pending`) and are only logged to `events` after his explicit ok.
-- **Reviews (`daily_review` / `weekly_review` → `save_review`):** Every review level reads lower reviews **and** raw events + journal entries for its period (blank is never 0, patterns are correlations not causes, one change per period). Re-saving the same level and period updates the review while preserving `createdAt`.
+- **Reviews (`daily_review` / `weekly_review` → `get_reviews` → `save_review`):** Every review level reads its lower-level reviews (and prior same-level review for comparison) via `get_reviews(level?, from?, to?, limit?)` **and** raw events + journal entries for its period via `get_brief` / `get_yap_context` (blank is never 0, patterns are correlations not causes, one change per period). Re-saving the same level and period updates the review while preserving `createdAt`.
 - **Digital Sumit (`get_profile`, `propose_profile_fact`, `set_profile_fact_status`):** Agent inferences always start as `proposed` and are never used as truth until Sumit confirms via `set_profile_fact_status`. If he corrects a guess mid-yap, save his version as `kind: "stated"` with `supersedes_id` so the old guess retires into history and his version is confirmed.
 - **Principles (`get_principles`, `add_principle`):** Read his principles first. Never add or paraphrase one unless he explicitly dictates it word for word.
