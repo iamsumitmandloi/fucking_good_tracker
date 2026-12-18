@@ -1,17 +1,18 @@
 # PROGRESS
 
-**Current branch:** `feat/reflect-v1` (merged into `feat/firebase-web-mcp`).
-**Current phase:** Reflect v1 — Phase 6 complete (`2026-12-18`); Firestore rules/indexes & Hosting live; Cloudflare Worker deploy & live 8-review migration ready pending `wrangler login`.
+**Current branch:** `feat/firebase-web-mcp` (`feat/reflect-v1` merged).
+**Current phase:** Reflect v1 shipped (`2026-12-18`) — Worker, Firestore rules/indexes, Hosting, and 8 Sheet reviews all live.
 
-## 2026-12-18: Reflect v1 — Phase 6 (Verification, Firebase Deploy & Spec Audit)
+## 2026-12-18: Reflect v1 — Phase 6 (Verification, Live Rollout & Spec Audit)
 - **Full MCP tool & viewer edge coverage (`mcp-server/src/mcp.test.ts`, `app/test/features/reflect_widget_test.dart`):**
   - Added explicit MCP unit checks for `get_yap_context` post-midnight boundary note (`< 04:00 IST`), `save_review` sections/numbers & reversed-date rejection, `set_profile_fact_status` retire + unknown-id rejection, `get_profile` status filters, and `propose_profile_fact` deduplication (`timesSeen` & `evidence` merge).
   - Added Flutter widget tests for empty `Reviews`/`Yaps` states, phone `Yaps -> YapDetailScreen` push route, desktop `Me` split layout, `Fact.retire` flow, and profile JSON `Export all`.
 - **Verified & Deployed (`2026-12-18`):**
-  - `mcp-server/`: `npm run typecheck` clean; `npm test` (`32 passed, 0 failed`); `npx wrangler deploy --dry-run` bundled (`132.22 KiB` / `33.46 KiB` gzip).
+  - `mcp-server/`: `npm run typecheck` clean; `npm test` (`32 passed, 0 failed`). Deployed Worker to `https://starting-again-mcp.starting-again.workers.dev` (Version ID `a0410f79-6a19-48d2-9cc0-606c0b1be75d`); live smoke checks verified `?token=` returns `400`, `initialize` includes recap/save-once instructions, and all 15 tools + 6 prompts (`yap`, `daily_review`) are live.
   - `app/`: `dart format --output=none --set-exit-if-changed lib test` (`89 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`90 passed, 14 skipped` optional backfill fixture tests), `flutter build web --release` (`✓ Built build/web`).
   - Firebase deploy (`starting-again-tracker`): released `firestore.rules`, deployed `firestore.indexes.json`, and deployed 40 Hosting files to `https://starting-again-tracker.web.app`.
-  - Remaining after `npx wrangler login`: deploy Worker (`cd mcp-server && npx wrangler deploy`), run live 8-review Sheet migration (`npm run migrate:reviews:apply`), and rotate the 2 old MCP tokens in Settings.
+  - **Live 8-review migration (`mcp-server/scripts/migrate-reviews.ts`):** saved all 8 Sheet reviews (`weekly_2026-11-11_2026-11-15` through `weekly_2026-12-07_2026-12-13`; 5 weekly, 2 biweekly, 1 monthly) into Firestore `reviews`.
+  - Remaining manual security steps: make GitHub repo private, rotate the 2 old MCP tokens in `/settings`, and clear any old `?token=` client configs.
 
 ## 2026-12-18: Reflect v1 — Phase 5 (Viewer UI + Day Cards + Viewer Actions)
 - **Authenticated viewer writes (`mcp-server/src/index.ts`, `reflect.ts`, `oauth.ts`, `firestore.ts`, `app/lib/data/repo/reflect_repository.dart`):**
