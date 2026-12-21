@@ -17,7 +17,7 @@
   - `mcp-server/`: `npm run typecheck` clean; `npm test` (`39 passed, 0 failed`). Deployed Worker to `https://starting-again-mcp.starting-again.workers.dev` (Version ID `66941a47-cc51-4cd0-b247-fad52dfa28e2`).
   - `app/`: `dart format --output=none --set-exit-if-changed lib test` (`92 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`97 passed, 14 skipped` optional backfill fixture tests), `flutter build web --release` (`✓ Built build/web`).
   - Firebase deploy (`starting-again-tracker`): released `firestore.rules` and deployed 40 Hosting files to `https://starting-again-tracker.web.app`.
-  - Live `seed-digital-sumit.ts apply` probe verified clean JSON `HTTP 429` (`{"error":"Firestore token lookup 429"}`) — Spark daily quota reset (midnight PT / `13:30 IST`) needed before running `apply --yes`.
+  - **Live Digital Sumit seed (`mcp-server/scripts/seed-digital-sumit.ts`):** After Spark's `13:30 IST` quota reset, `apply --yes` succeeded (`33` facts proposed + `4` deduplicated/skipped, `1` commitment saved, `7` new projects upserted + `3` existing skipped). Live MCP smoke check verified HTTP `200` across `get_profile` (`40` confirmed / `55` proposed, `hasSummary: false`), `get_brief` (`7/7` days logged, `1` active commitment), `get_reviews` (`11`), `get_projects` (`12`), and `get_yap_context` (`40` confirmed facts returned).
 
 
 ## 2026-12-21: Reflect Visual & UX Redesign + Office-Day Commute Fix
