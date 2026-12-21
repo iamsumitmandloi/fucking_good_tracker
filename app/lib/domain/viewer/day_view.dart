@@ -48,13 +48,74 @@ class RibbonMark extends Equatable {
 enum EntryKind { smoke, food, money, bus, sleep, other }
 
 class DayEntry extends Equatable {
-  const DayEntry(this.minute, this.kind, this.text, {this.amount});
+  const DayEntry(
+    this.minute,
+    this.kind,
+    this.text, {
+    this.amount,
+    this.tag,
+    this.detail,
+    this.isWork = false,
+  });
+
   final int minute;
   final EntryKind kind;
   final String text;
   final double? amount;
+  final String? tag;
+  final String? detail;
+  final bool isWork;
+
   @override
-  List<Object?> get props => [minute, kind, text, amount];
+  List<Object?> get props => [minute, kind, text, amount, tag, detail, isWork];
+}
+
+class DayVitals extends Equatable {
+  const DayVitals({
+    this.steps,
+    this.waterMl,
+    this.workCount = 0,
+    this.studyMinutes,
+    this.screenTimeMinutes,
+    this.weightKg,
+    this.mood,
+    this.energy,
+    this.napMinutes,
+  });
+
+  final double? steps;
+  final double? waterMl;
+  final int workCount;
+  final int? studyMinutes;
+  final int? screenTimeMinutes;
+  final double? weightKg;
+  final double? mood;
+  final String? energy;
+  final int? napMinutes;
+
+  bool get hasAny =>
+      steps != null ||
+      waterMl != null ||
+      workCount > 0 ||
+      studyMinutes != null ||
+      screenTimeMinutes != null ||
+      weightKg != null ||
+      mood != null ||
+      (energy != null && energy!.isNotEmpty) ||
+      napMinutes != null;
+
+  @override
+  List<Object?> get props => [
+    steps,
+    waterMl,
+    workCount,
+    studyMinutes,
+    screenTimeMinutes,
+    weightKg,
+    mood,
+    energy,
+    napMinutes,
+  ];
 }
 
 /// One KPI tile: value plus a comparison with the 7-day average.
@@ -79,9 +140,11 @@ class DayView extends Equatable {
     required this.kpis,
     required this.marks,
     required this.untimed,
+    this.untimedAlerts = const [],
     required this.untimedSpendCount,
     required this.untimedSpend,
     required this.entries,
+    this.vitals = const DayVitals(),
     required this.isEmpty,
   });
 
@@ -100,11 +163,18 @@ class DayView extends Equatable {
   /// Chips for things logged without a time (cigarettes and payments are
   /// summarised separately).
   final List<String> untimed;
+
+  /// Genuine missing-time non-vital entries (excludes cumulative vitals such as
+  /// steps, water, weight, mood, energy, screen time).
+  final List<String> untimedAlerts;
   final int untimedSpendCount;
   final double untimedSpend;
 
   /// Timed entries, oldest first.
   final List<DayEntry> entries;
+
+  /// Cumulative daily signals promoted out of the generic untimed bucket.
+  final DayVitals vitals;
 
   /// Nothing at all was logged this day.
   final bool isEmpty;
@@ -112,7 +182,16 @@ class DayView extends Equatable {
   double get untimedCigs => (cigs ?? 0) - (cigsTimed ?? 0);
 
   @override
-  List<Object?> get props => [date, kpis, marks, untimed, entries, isEmpty];
+  List<Object?> get props => [
+    date,
+    kpis,
+    marks,
+    untimed,
+    untimedAlerts,
+    entries,
+    vitals,
+    isEmpty,
+  ];
 }
 
 String _cigWord(num n) => n == 1 ? 'cigarette' : 'cigarettes';
@@ -238,13 +317,26 @@ DayView dayView(List<Event> events, String date) {
 
   // Smoke: grouped by minute.
   final smoke = <int, double>{};
+  final smokeTags = <int, Set<String>>{};
+  final smokeNotes = <int, List<String>>{};
   for (final e in day) {
     if (e.type == EventType.cigarette && e.timed) {
-      smoke[e.minute!] = (smoke[e.minute!] ?? 0) + e.count;
+      final min = e.minute!;
+      smoke[min] = (smoke[min] ?? 0) + e.count;
+      final trig = e.trigger?.trim();
+      if (trig != null && trig.isNotEmpty) {
+        smokeTags.putIfAbsent(min, () => <String>{}).add(trig);
+      }
+      final note = e.note?.trim();
+      if (note != null && note.isNotEmpty) {
+        smokeNotes.putIfAbsent(min, () => <String>[]).add(note);
+      }
     }
   }
   for (final MapEntry(key: m, value: n) in smoke.entries) {
     final text = '${hhmmOf(m)} · ${trimNum(n)} ${_cigWord(n)}';
+    final tags = smokeTags[m];
+    final notes = smokeNotes[m];
     marks.add(
       RibbonMark(
         lane: Lane.smoke,
@@ -254,23 +346,85 @@ DayView dayView(List<Event> events, String date) {
         semantics: '${trimNum(n)} ${_cigWord(n)} at ${hhmmOf(m)}',
       ),
     );
-    entries.add(DayEntry(m, EntryKind.smoke, '${trimNum(n)} ${_cigWord(n)}'));
+    entries.add(
+      DayEntry(
+        m,
+        EntryKind.smoke,
+        '${trimNum(n)} ${_cigWord(n)}',
+        tag: tags == null || tags.isEmpty ? null : tags.join(', '),
+        detail: notes == null || notes.isEmpty ? null : notes.join(' · '),
+      ),
+    );
   }
 
   final untimed = <String>[];
+  final untimedAlerts = <String>[];
   var untimedSpendCount = 0;
   var untimedSpend = 0.0;
   final cdTimes = cdTimeKeys(day);
+
+  double? maxSteps;
+  double? waterSum;
+  var workCount = 0;
+  int? studyMin;
+  double? weightKg;
+  double? moodScore;
+  String? energyText;
+  var napTotalMin = 0;
+  var totalScreenMin = 0;
+  var hasTotalScreenRow = false;
+  var appScreenMin = 0;
+  var hasScreenRow = false;
 
   for (final e in day) {
     if (e.type == EventType.cd || isPrivateCdNote(e, cdTimes)) {
       continue;
     }
+
+    switch (e.type) {
+      case EventType.steps:
+        if (e.qty != null && (maxSteps == null || e.qty! > maxSteps)) {
+          maxSteps = e.qty;
+        }
+      case EventType.waterMl:
+        if (e.qty != null) waterSum = (waterSum ?? 0) + e.qty!;
+      case EventType.work:
+        workCount++;
+      case EventType.study:
+        if (e.qty != null) studyMin = (studyMin ?? 0) + e.qty!.round();
+      case EventType.weight:
+        if (e.qty != null) weightKg = e.qty;
+      case EventType.mood:
+        if (e.qty != null) moodScore = e.qty;
+      case EventType.energy:
+        energyText = e.qty != null
+            ? '${trimNum(e.qty)}${e.unit == '/10' ? '/10' : ''}'
+            : (e.label?.trim().isNotEmpty == true
+                  ? e.label!.trim()
+                  : (e.note?.trim().isNotEmpty == true
+                        ? e.note!.trim()
+                        : null));
+      case EventType.screenTime:
+        if (e.qty != null) {
+          hasScreenRow = true;
+          final mins = e.qty!.round();
+          if (e.label?.trim().toLowerCase() == 'total') {
+            hasTotalScreenRow = true;
+            totalScreenMin += mins;
+          } else {
+            appScreenMin += mins;
+          }
+        }
+      default:
+        break;
+    }
+
     final m = e.minute;
     final name = _name(e);
     if (e.isFood) {
       if (m == null) {
         untimed.add(name);
+        untimedAlerts.add(name);
         continue;
       }
       marks.add(
@@ -282,7 +436,15 @@ DayView dayView(List<Event> events, String date) {
           semantics: '$name at ${hhmmOf(m)}',
         ),
       );
-      entries.add(DayEntry(m, EntryKind.food, name));
+      entries.add(
+        DayEntry(
+          m,
+          EntryKind.food,
+          name,
+          tag: _foodTag(e.type),
+          detail: e.note?.trim().isNotEmpty == true ? e.note!.trim() : null,
+        ),
+      );
     } else if (e.isSpend) {
       if (m == null) {
         untimedSpendCount++;
@@ -299,16 +461,30 @@ DayView dayView(List<Event> events, String date) {
           semantics: '${rupees(e.amountInr)} at ${hhmmOf(m)}',
         ),
       );
-      entries.add(DayEntry(m, EntryKind.money, text, amount: e.amountInr));
+      entries.add(
+        DayEntry(
+          m,
+          EntryKind.money,
+          text,
+          amount: e.amountInr,
+          tag: _spendTag(e),
+          detail: _spendDetail(e),
+        ),
+      );
     } else if (e.type == EventType.nap) {
+      final durMin = m != null && minutesOf(e.endTime) != null
+          ? (minutesOf(e.endTime)! - m) % 1440
+          : _napMinutes(e);
+      if (durMin != null && durMin > 0) {
+        napTotalMin += durMin;
+      }
       if (m == null) {
         untimed.add(name);
+        untimedAlerts.add(name);
         continue;
       }
-      final endMin = minutesOf(e.endTime);
-      final durMin = endMin != null ? (endMin - m) % 1440 : _napMinutes(e);
       if (durMin != null && durMin > 0) {
-        final end = endMin ?? (m + durMin) % 1440;
+        final end = minutesOf(e.endTime) ?? (m + durMin) % 1440;
         final durLabel = e.qty != null
             ? ' · ${e.approx ? '~' : ''}${trimNum(e.qty)} ${e.unit?.trim().toLowerCase().startsWith('m') == true ? 'min' : 'h'}'
             : ' · $durMin min';
@@ -323,7 +499,14 @@ DayView dayView(List<Event> events, String date) {
           ),
         );
       }
-      entries.add(DayEntry(m, EntryKind.sleep, name));
+      entries.add(
+        DayEntry(
+          m,
+          EntryKind.sleep,
+          name,
+          detail: e.note?.trim().isNotEmpty == true ? e.note!.trim() : null,
+        ),
+      );
     } else if (e.type == EventType.cigarette ||
         e.type == EventType.sleep ||
         e.isBus ||
@@ -331,13 +514,20 @@ DayView dayView(List<Event> events, String date) {
         e.type == EventType.spend) {
       continue; // handled above (or a spend row without an amount)
     } else if (m == null) {
-      if (e.type != EventType.note) untimed.add(name);
+      if (e.type != EventType.note) {
+        untimed.add(name);
+        if (!_isPromotedVital(e)) untimedAlerts.add(name);
+      }
     } else {
+      final isWork = _isWorkType(e.type);
       entries.add(
         DayEntry(
           m,
           e.type == EventType.commute ? EntryKind.bus : EntryKind.other,
           name,
+          tag: _otherTag(e),
+          detail: _otherDetail(e, name),
+          isWork: isWork,
         ),
       );
     }
@@ -347,6 +537,20 @@ DayView dayView(List<Event> events, String date) {
     final c = a.minute.compareTo(b.minute);
     return c != 0 ? c : a.kind.index.compareTo(b.kind.index);
   });
+
+  final vitals = DayVitals(
+    steps: maxSteps,
+    waterMl: waterSum,
+    workCount: workCount,
+    studyMinutes: studyMin,
+    screenTimeMinutes: !hasScreenRow
+        ? null
+        : (hasTotalScreenRow ? totalScreenMin : appScreenMin),
+    weightKg: weightKg,
+    mood: moodScore,
+    energy: energyText,
+    napMinutes: napTotalMin > 0 ? napTotalMin : null,
+  );
 
   return DayView(
     date: date,
@@ -359,11 +563,100 @@ DayView dayView(List<Event> events, String date) {
     kpis: kpis,
     marks: marks,
     untimed: untimed,
+    untimedAlerts: untimedAlerts,
     untimedSpendCount: untimedSpendCount,
     untimedSpend: untimedSpend,
     entries: entries,
+    vitals: vitals,
     isEmpty: day.isEmpty && sleep == null,
   );
+}
+
+bool _isPromotedVital(Event e) => switch (e.type) {
+  EventType.steps ||
+  EventType.waterMl ||
+  EventType.weight ||
+  EventType.mood ||
+  EventType.energy ||
+  EventType.screenTime ||
+  EventType.work => true,
+  EventType.study => e.qty != null,
+  _ => false,
+};
+
+bool _isWorkType(EventType t) => switch (t) {
+  EventType.work ||
+  EventType.study ||
+  EventType.jobAction ||
+  EventType.screenTime => true,
+  _ => false,
+};
+
+String _foodTag(EventType t) => switch (t) {
+  EventType.meal => 'Meal',
+  EventType.snack => 'Snack',
+  EventType.tea => 'Tea',
+  EventType.coffee => 'Coffee',
+  EventType.drink => 'Drink',
+  _ => 'Food',
+};
+
+String? _spendTag(Event e) {
+  final merchant = e.merchant?.trim();
+  if (merchant != null && merchant.isNotEmpty) return merchant;
+  final ch = _prettyChannel(e.channel);
+  if (ch != null) return ch;
+  if (e.purpose == 'office') return 'Office';
+  return null;
+}
+
+String? _spendDetail(Event e) {
+  final parts = <String>[
+    if (e.category != null && e.category!.trim().isNotEmpty)
+      SpendCat.name(e.category),
+    if (e.bucket == 'non_monthly')
+      'non-monthly'
+    else if (e.bucket == 'fixed')
+      'fixed',
+    if (e.purpose != null && e.purpose!.trim().isNotEmpty)
+      'purpose: ${e.purpose!.trim()}',
+    if (e.place != null && e.place!.trim().isNotEmpty) e.place!.trim(),
+    if (e.orderRef != null && e.orderRef!.trim().isNotEmpty)
+      'order ${e.orderRef!.trim()}',
+    if (e.note != null && e.note!.trim().isNotEmpty) e.note!.trim(),
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+String? _prettyChannel(String? raw) => switch (raw?.trim().toLowerCase()) {
+  'quick_commerce' => 'Quick commerce',
+  'food_delivery' => 'Delivery',
+  'ride_app' => 'Ride app',
+  'online' => 'Online',
+  'bill_pay' => 'Bill pay',
+  _ => null,
+};
+
+String? _otherTag(Event e) {
+  if (e.type == EventType.work) {
+    final cat = e.category?.trim();
+    if (cat != null && cat.isNotEmpty) return _cap(cat);
+    return 'Work';
+  }
+  if (e.type == EventType.study &&
+      e.label != null &&
+      e.label!.trim().isNotEmpty) {
+    return e.label!.trim();
+  }
+  if (e.type == EventType.commute) return 'Commute';
+  return null;
+}
+
+String? _otherDetail(Event e, String renderedName) {
+  final n = e.note?.trim();
+  if (n == null || n.isEmpty) return null;
+  if (renderedName.contains(n)) return null;
+  return n;
 }
 
 /// Short human text for a row.

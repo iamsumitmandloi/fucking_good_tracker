@@ -16,11 +16,15 @@ class DayRibbon extends StatelessWidget {
     required this.marks,
     required this.onSelect,
     this.selected,
+    this.nowMinute,
   });
 
   final List<RibbonMark> marks;
   final RibbonMark? selected;
   final ValueChanged<RibbonMark> onSelect;
+
+  /// Current IST minute (0..1439) when showing Today; draws a subtle "Now" playhead.
+  final int? nowMinute;
 
   static const labelW = 50.0;
   static const axisH = 14.0;
@@ -57,6 +61,7 @@ class DayRibbon extends StatelessWidget {
             painter: _RibbonPainter(
               marks: marks,
               selected: selected,
+              nowMinute: nowMinute,
               geo: geo,
               colors: context.colors,
               series: context.series,
@@ -141,6 +146,7 @@ class _RibbonPainter extends CustomPainter {
   _RibbonPainter({
     required this.marks,
     required this.selected,
+    this.nowMinute,
     required this.geo,
     required this.colors,
     required this.series,
@@ -152,6 +158,7 @@ class _RibbonPainter extends CustomPainter {
 
   final List<RibbonMark> marks;
   final RibbonMark? selected;
+  final int? nowMinute;
   final _Geometry geo;
   final AppColors colors;
   final SeriesColors series;
@@ -286,6 +293,23 @@ class _RibbonPainter extends CustomPainter {
           }
       }
     }
+
+    if (nowMinute != null) {
+      final nx = geo.x(nowMinute!.clamp(0, 1440));
+      final playPaint = Paint()
+        ..color = colors.accent.withValues(alpha: 0.72)
+        ..strokeWidth = 1.5;
+      canvas.drawLine(
+        Offset(nx, DayRibbon.axisH),
+        Offset(nx, size.height - 2),
+        playPaint,
+      );
+      canvas.drawCircle(
+        Offset(nx, DayRibbon.axisH),
+        2.5,
+        Paint()..color = colors.accent,
+      );
+    }
   }
 
   void _outline(Canvas c, RRect r) => c.drawRRect(
@@ -315,6 +339,7 @@ class _RibbonPainter extends CustomPainter {
   bool shouldRepaint(_RibbonPainter old) =>
       old.marks != marks ||
       old.selected != selected ||
+      old.nowMinute != nowMinute ||
       old.geo.trackW != geo.trackW;
 
   @override

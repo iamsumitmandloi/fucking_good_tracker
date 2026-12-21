@@ -28,6 +28,7 @@ class MetricKpiCard extends StatelessWidget {
     required this.value,
     this.unit = '',
     this.dotColor,
+    this.badge,
     this.subline,
     this.bottom,
   });
@@ -36,11 +37,13 @@ class MetricKpiCard extends StatelessWidget {
   final String value;
   final String unit;
   final Color? dotColor;
+  final String? badge;
   final String? subline;
   final Widget? bottom;
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     return VCard(
       radius: 16,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -68,6 +71,20 @@ class MetricKpiCard extends StatelessWidget {
                   style: small(context, size: 12),
                 ),
               ),
+              if (badge != null && badge!.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    badge!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: small(context, dim: true, size: 11).copyWith(
+                      color: c.textDim,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 6),

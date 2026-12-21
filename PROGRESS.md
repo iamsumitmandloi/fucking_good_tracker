@@ -1,7 +1,16 @@
 # PROGRESS
 
 **Current branch:** `feat/firebase-web-mcp` (`feat/reflect-v1` merged).
-**Current phase:** Firestore quota/error fix + Digital Sumit schema shipped & deployed (`2026-12-21`) — bounded `:runQuery` event reads, strict error propagation, clean 429/500 Worker JSON responses, expanded `profile_facts` sections/metadata, and gitignored seed plan ready to apply after Spark quota reset.
+**Current phase:** Day Screen Hybrid Redesign implemented (`2026-12-21`, ready for owner commit/push/deploy OK) — Desktop split + Mobile calm-hybrid layout, carry-over `FOCUS TODAY` from `D-1`, `DayVitals` strip, `UsualBand` + cig budget KPIs, live `"Now"` `DayRibbon` playhead, and filterable/expandable ledger.
+
+## 2026-12-21: Day Screen Hybrid Redesign (Desktop Split + Mobile Hybrid)
+- **Domain enrichment ([`day_view.dart`](app/lib/domain/viewer/day_view.dart), [`viewer_test.dart`](app/test/domain/viewer_test.dart)):**
+  - Added [`DayVitals`](app/lib/domain/viewer/day_view.dart) (`steps` max, `waterMl`, `workCount`, `studyMinutes`, `screenTimeMinutes` with `"total"` precedence, `weightKg`, `mood`, `energy`, `napMinutes`), [`DayView.untimedAlerts`](app/lib/domain/viewer/day_view.dart) (isolating genuine missing-time items from cumulative daily totals while preserving backward-compatible `untimed`), and `tag` / `detail` / `isWork` metadata on [`DayEntry`](app/lib/domain/viewer/day_view.dart) rows (`merchant`, `channel`, `trigger`, `note`).
+- **Day UI, Ribbon & KPI polish ([`day_screen.dart`](app/lib/features/viewer/day/day_screen.dart), [`day_ribbon.dart`](app/lib/features/viewer/widgets/day_ribbon.dart), [`viewer_cards.dart`](app/lib/features/viewer/widgets/viewer_cards.dart), [`viewer_widget_test.dart`](app/test/features/viewer_widget_test.dart), [`reflect_widget_test.dart`](app/test/features/reflect_widget_test.dart)):**
+  - Added compact `_TodayFocusStrip` carrying yesterday's (`D-1`) `oneThing`, `Cue → Action` plan, and active standing commitments (`commitments`); added one-tap `"Today"` jump button when `!isToday` and fixed `"LAST NIGHT'S YAP"` mislabeling to `"TONIGHT'S YAP"` / `"THIS DAY'S YAP"`.
+  - Upgraded Day KPI tiles with optional top-right `badge` (`MetricKpiCard.badge`: `'of N budget'` + `'+₹X one-off'` + `'Office day'`) and history-wide `UsualBand` baselines from `PeriodView`.
+  - Added live Electric Lime `"Now"` playhead (`nowMinute`) on [`DayRibbon`](app/lib/features/viewer/widgets/day_ribbon.dart), promoted `_VitalsAndUntimedCard` cleanly above missing-time warnings, added responsive `>= 900 px` `ResponsiveSplit` (`3:2`), and replaced truncated ledger dead footer text with interactive filter chips (`All / Smoke / Food / Spend / Work`) + tap-to-expand row details.
+- **Verified (`2026-12-21`):** `app/`: `dart format --output=none --set-exit-if-changed lib test` (`92 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`99 passed, 14 skipped` optional backfill fixture tests), `flutter build web --release` (`✓ Built build/web`).
 
 ## 2026-12-21: Firestore Quota Fix, Digital Sumit Schema Expansion & Seed Dry-Run
 - **Firestore quota & error-propagation fix ([`mcp-server/src/firestore.ts`](mcp-server/src/firestore.ts), [`index.ts`](mcp-server/src/index.ts), [`mcp.ts`](mcp-server/src/mcp.ts), [`reflect.ts`](mcp-server/src/reflect.ts)):**

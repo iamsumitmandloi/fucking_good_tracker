@@ -187,7 +187,7 @@ void main() {
 
       expect(find.text('REVIEW OF THIS DAY'), findsOneWidget);
       expect(find.text('Close laptop by 22:30 sharp.'), findsOneWidget);
-      expect(find.text("LAST NIGHT'S YAP"), findsOneWidget);
+      expect(find.text("TONIGHT'S YAP"), findsOneWidget);
       expect(find.text('Mood 7/9'), findsOneWidget);
       expect(find.textContaining('after coffee at 9am'), findsOneWidget);
       expect(find.text('Waiting for your ok: 1 item'), findsOneWidget);

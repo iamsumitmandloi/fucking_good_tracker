@@ -723,5 +723,113 @@ void main() {
         expect(d.kpis[3].delta, 'no commute logged');
       });
     });
+
+    group('DayVitals, untimedAlerts & enriched DayEntry ledger', () {
+      test('promotes vitals out of untimedAlerts while keeping non-vital alerts and rich ledger metadata', () {
+        final es = [
+          ev('st1', '2026-11-17', EventType.steps, qty: 3200),
+          ev('st2', '2026-11-17', EventType.steps, qty: 8420),
+          ev('wa1', '2026-11-17', EventType.waterMl, qty: 1000),
+          ev('wa2', '2026-11-17', EventType.waterMl, qty: 1500),
+          ev('wt1', '2026-11-17', EventType.weight, qty: 88.2),
+          ev('md1', '2026-11-17', EventType.mood, qty: 7),
+          const Event(
+            id: 'en1',
+            date: '2026-11-17',
+            type: EventType.energy,
+            qty: 7,
+            unit: '/10',
+          ),
+          const Event(
+            id: 'sc1',
+            date: '2026-11-17',
+            type: EventType.screenTime,
+            time: '21:00',
+            qty: 95,
+            label: 'YouTube',
+          ),
+          const Event(
+            id: 'sc-tot',
+            date: '2026-11-17',
+            type: EventType.screenTime,
+            qty: 190,
+            label: 'total',
+          ),
+          const Event(
+            id: 'wk1',
+            date: '2026-11-17',
+            type: EventType.work,
+            time: '16:30',
+            label: 'starting_again',
+            category: 'feature',
+            note: 'Shipped Day hybrid layout',
+          ),
+          const Event(
+            id: 'stu1',
+            date: '2026-11-17',
+            type: EventType.study,
+            time: '18:00',
+            qty: 45,
+            label: 'Flutter tests',
+          ),
+          const Event(
+            id: 'sp1',
+            date: '2026-11-17',
+            type: EventType.spend,
+            time: '14:00',
+            amountInr: 140,
+            category: 'food_delivery',
+            channel: 'quick_commerce',
+            merchant: 'Zepto',
+            label: 'Snacks',
+            note: 'Evening order',
+          ),
+          const Event(
+            id: 'cg1',
+            date: '2026-11-17',
+            type: EventType.cigarette,
+            time: '11:10',
+            qty: 1,
+            trigger: 'stress',
+            note: 'Post standup',
+          ),
+          const Event(
+            id: 'np1',
+            date: '2026-11-17',
+            type: EventType.nap,
+            time: '15:00',
+            endTime: '15:25',
+          ),
+          // Untimed non-vital row stays in untimedAlerts
+          ev('tea-ut', '2026-11-17', EventType.tea, label: 'Ginger tea'),
+        ];
+
+        final d = dayView(es, '2026-11-17');
+        expect(d.vitals.steps, 8420);
+        expect(d.vitals.waterMl, 2500);
+        expect(d.vitals.weightKg, 88.2);
+        expect(d.vitals.mood, 7);
+        expect(d.vitals.energy, '7/10');
+        expect(d.vitals.screenTimeMinutes, 190);
+        expect(d.vitals.workCount, 1);
+        expect(d.vitals.studyMinutes, 45);
+        expect(d.vitals.napMinutes, 25);
+
+        // Cumulative vitals present in untimed for backward compat, excluded from untimedAlerts
+        expect(d.untimed, contains('88.2 kg'));
+        expect(d.untimedAlerts, ['Ginger tea']);
+
+        final spendRow = d.entries.firstWhere((e) => e.kind == EntryKind.money);
+        expect(spendRow.tag, 'Zepto');
+        expect(spendRow.detail, contains('Evening order'));
+
+        final cigRow = d.entries.firstWhere((e) => e.kind == EntryKind.smoke);
+        expect(cigRow.tag, 'stress');
+        expect(cigRow.detail, 'Post standup');
+
+        final workRows = d.entries.where((e) => e.isWork).toList();
+        expect(workRows.length, 3); // screenTime + work + study
+      });
+    });
   });
 }

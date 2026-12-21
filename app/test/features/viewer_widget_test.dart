@@ -4,7 +4,12 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:starting_again/app/router.dart';
+import 'package:starting_again/core/clock.dart';
+import 'package:starting_again/domain/commitment.dart';
 import 'package:starting_again/domain/event.dart';
+import 'package:starting_again/domain/event_type.dart';
+import 'package:starting_again/domain/journal.dart';
+import 'package:starting_again/domain/review.dart';
 import 'package:starting_again/domain/viewer/day_view.dart';
 import 'package:starting_again/features/auth/sign_in_screen.dart';
 import 'package:starting_again/features/viewer/day/day_screen.dart';
@@ -503,4 +508,258 @@ void main() {
     expect(await see(find.text('2h 50m')), findsOneWidget);
     await h.dispose(tester);
   }, skip: skip != false);
+
+  testWidgets(
+    'Day Hybrid redesign: carry-over Focus, UsualBands, Vitals strip, filtered ledger, Today jump & desktop split',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final events = [
+        // 5 baseline days so UsualBand (needs >= 4 days) populates cleanly.
+        const Event(
+          id: 'b-c1',
+          date: '2026-11-12',
+          type: EventType.cigarette,
+          qty: 5,
+        ),
+        const Event(
+          id: 'b-c2',
+          date: '2026-11-13',
+          type: EventType.cigarette,
+          qty: 4,
+        ),
+        const Event(
+          id: 'b-c3',
+          date: '2026-11-14',
+          type: EventType.cigarette,
+          qty: 6,
+        ),
+        const Event(
+          id: 'b-c4',
+          date: '2026-11-15',
+          type: EventType.cigarette,
+          qty: 5,
+        ),
+        const Event(
+          id: 'b-c5',
+          date: '2026-11-16',
+          type: EventType.cigarette,
+          qty: 4,
+        ),
+        // Today (2026-11-17) events across lanes, vitals & one-off spend.
+        const Event(
+          id: 's-today',
+          date: '2026-11-16',
+          type: EventType.sleep,
+          time: '23:00',
+          endTime: '06:30',
+        ),
+        const Event(
+          id: 't-coffee',
+          date: '2026-11-17',
+          type: EventType.coffee,
+          time: '08:40',
+          label: 'Black coffee',
+        ),
+        const Event(
+          id: 't-bus1',
+          date: '2026-11-17',
+          type: EventType.busBoard,
+          time: '09:20',
+        ),
+        const Event(
+          id: 't-bus2',
+          date: '2026-11-17',
+          type: EventType.busArrive,
+          time: '10:40',
+        ),
+        const Event(
+          id: 't-cig1',
+          date: '2026-11-17',
+          type: EventType.cigarette,
+          time: '11:10',
+          qty: 1,
+          trigger: 'stress',
+          note: 'Post standup break',
+        ),
+        const Event(
+          id: 't-meal',
+          date: '2026-11-17',
+          type: EventType.meal,
+          time: '13:15',
+          label: 'Canteen thali',
+        ),
+        const Event(
+          id: 't-spend',
+          date: '2026-11-17',
+          type: EventType.spend,
+          time: '14:00',
+          amountInr: 140,
+          category: 'food_delivery',
+          merchant: 'Zepto',
+          label: 'Snacks & chai',
+        ),
+        const Event(
+          id: 't-oneoff',
+          date: '2026-11-17',
+          type: EventType.spend,
+          time: '15:00',
+          amountInr: 1200,
+          category: 'one_off',
+          bucket: 'non_monthly',
+          label: 'Chair cushion',
+        ),
+        const Event(
+          id: 't-work',
+          date: '2026-11-17',
+          type: EventType.work,
+          time: '16:30',
+          label: 'starting_again',
+          category: 'feature',
+        ),
+        const Event(
+          id: 't-cig-ut',
+          date: '2026-11-17',
+          type: EventType.cigarette,
+          qty: 1,
+        ),
+        const Event(
+          id: 'v-steps',
+          date: '2026-11-17',
+          type: EventType.steps,
+          qty: 8420,
+        ),
+        const Event(
+          id: 'v-water',
+          date: '2026-11-17',
+          type: EventType.waterMl,
+          qty: 2500,
+        ),
+        const Event(
+          id: 'v-study',
+          date: '2026-11-17',
+          type: EventType.study,
+          qty: 45,
+        ),
+      ];
+
+      final h = TestAppHarness.create(
+        clock: FixedClock.ist(2026, 11, 17, 17, 30),
+        events: events,
+        commitments: [
+          Commitment(
+            id: 'cm1',
+            weekStart: '2026-11-16',
+            text: 'No phone in bed',
+            status: CommitmentStatus.active,
+            createdAt: DateTime.utc(2026, 11, 16),
+          ),
+        ],
+        reviews: const [
+          Review(
+            id: 'daily_2026-11-16_2026-11-16',
+            level: ReviewLevel.daily,
+            periodStart: '2026-11-16',
+            periodEnd: '2026-11-16',
+            writtenBy: 'mcp',
+            hasJournal: true,
+            body: 'Good focus.',
+            oneThing: 'Protect 90m before Slack',
+          ),
+        ],
+        journals: [
+          JournalEntry(
+            id: 'j-yest',
+            date: '2026-11-16',
+            input: JournalInputKind.voice,
+            app: 'claude',
+            summary: 'Calm night.',
+            plan: const JournalPlan(
+              when: 'Leaving standup',
+              then: 'Brew ginger tea first',
+            ),
+            createdAt: DateTime.utc(2026, 11, 16, 17, 0),
+          ),
+          JournalEntry(
+            id: 'j-today',
+            date: '2026-11-17',
+            input: JournalInputKind.text,
+            app: 'codex',
+            summary: 'Solid wrap.',
+            mood: 8,
+            createdAt: DateTime.utc(2026, 11, 17, 17, 0),
+          ),
+        ],
+      );
+
+      await h.pump(tester, '/day');
+
+      // Carry-over Focus + Standing commitment + Cig budget + One-off badge + UsualBand.
+      expect(find.byKey(const Key('day-focus-strip')), findsOneWidget);
+      expect(find.text('Protect 90m before Slack'), findsOneWidget);
+      expect(
+        find.text('Cue: Leaving standup → Brew ginger tea first'),
+        findsOneWidget,
+      );
+      expect(find.text('No phone in bed'), findsOneWidget);
+      expect(find.text('of 5 budget'), findsOneWidget);
+      expect(find.text('+₹1,200 one-off'), findsOneWidget);
+      expect(find.textContaining('usual'), findsWidgets);
+
+      // Promoted Vitals + separated missing-time alert + Ribbon "Now" playhead.
+      expect(find.byKey(const Key('day-vitals-card')), findsOneWidget);
+      expect(find.text('8,420'), findsOneWidget);
+      expect(find.text('2.5 L'), findsOneWidget);
+      expect(find.text('45m'), findsOneWidget);
+      expect(find.text('1 cigarette with no time'), findsOneWidget);
+      expect(find.text('Now 17:30 · tap a mark'), findsOneWidget);
+
+      // Tonight's yap copy & zero dead ledger footer.
+      expect(find.text("TONIGHT'S YAP"), findsOneWidget);
+      expect(find.text('All timed entries shown'), findsNothing);
+
+      // Filter ledger to Smoke and expand cigarette detail.
+      await tester.ensureVisible(
+        find.byKey(const Key('metric-chip-day-filter-smoke')),
+      );
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('metric-chip-day-filter-smoke')));
+      await h.settle(tester);
+      expect(find.text('1 cigarette'), findsOneWidget);
+      expect(find.text('Snacks & chai'), findsNothing);
+      await tester.tap(find.byKey(const Key('day-ledger-row-0')));
+      await h.settle(tester);
+      expect(find.text('Post standup break'), findsOneWidget);
+
+      // Step back a day -> Today jump appears & THIS DAY'S YAP replaces TONIGHT'S YAP.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('day-prev')),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('day-prev')));
+      await h.settle(tester);
+      expect(find.text('Mon 16 Nov'), findsOneWidget);
+      expect(find.byKey(const Key('day-jump-today')), findsOneWidget);
+      expect(find.text("THIS DAY'S YAP"), findsOneWidget);
+
+      // Jump straight back to Today.
+      await tester.tap(find.byKey(const Key('day-jump-today')));
+      await h.settle(tester);
+      expect(find.text('Tue 17 Nov'), findsOneWidget);
+      expect(find.byKey(const Key('day-jump-today')), findsNothing);
+
+      // Desktop split width (1280x900) renders without overflow.
+      tester.view.physicalSize = const Size(1280, 900);
+      await h.settle(tester);
+      expect(find.byKey(const Key('day-ledger-card')), findsOneWidget);
+      expect(find.byKey(const Key('day-focus-strip')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await h.dispose(tester);
+    },
+  );
 }
