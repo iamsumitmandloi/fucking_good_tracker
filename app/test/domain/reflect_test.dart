@@ -93,6 +93,28 @@ void main() {
     })!;
     expect(ProfileFact.fromMap(fact.toFirestore()), fact);
 
+    final prefFact = ProfileFact.fromMap({
+      'id': 'seed_cm14',
+      'section': 'preferences',
+      'text': 'Blunt, casual, action first.',
+      'kind': 'stated',
+      'status': 'proposed',
+      'confidence': 'high',
+      'note': 'From personal context export',
+      'source': {'type': 'chat', 'date': '2026-12-16', 'label': 'memory'},
+      'createdAt': '2026-12-21T05:30:00.000Z',
+    })!;
+    expect(prefFact.section, ProfileFactSection.preferences);
+    expect(prefFact.confidence, ProfileFactConfidence.high);
+    expect(prefFact.note, 'From personal context export');
+    expect(ProfileFact.fromMap(prefFact.toFirestore()), prefFact);
+    expect(ProfileFactSection.tryParse('career'), ProfileFactSection.career);
+    expect(
+      ProfileFactSection.tryParse('finances'),
+      ProfileFactSection.finances,
+    );
+    expect(ProfileFactSection.tryParse('health'), ProfileFactSection.health);
+
     final principle = Principle.fromMap({
       'id': 'pr_1',
       'text': 'Do the work fully, let go of the result.',

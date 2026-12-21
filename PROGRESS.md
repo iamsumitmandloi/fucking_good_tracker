@@ -1,7 +1,24 @@
 # PROGRESS
 
 **Current branch:** `feat/firebase-web-mcp` (`feat/reflect-v1` merged).
-**Current phase:** Reflect UX redesign + Commute office-day fix shipped (`2026-12-21`) — visual `Reviews`/`Yaps`/`Me`/`Principles` upgrade, read-only `commitments` stream, and unified `isOfficeDay` commute detection.
+**Current phase:** Firestore quota/error fix + Digital Sumit schema shipped & deployed (`2026-12-21`) — bounded `:runQuery` event reads, strict error propagation, clean 429/500 Worker JSON responses, expanded `profile_facts` sections/metadata, and gitignored seed plan ready to apply after Spark quota reset.
+
+## 2026-12-21: Firestore Quota Fix, Digital Sumit Schema Expansion & Seed Dry-Run
+- **Firestore quota & error-propagation fix ([`mcp-server/src/firestore.ts`](mcp-server/src/firestore.ts), [`index.ts`](mcp-server/src/index.ts), [`mcp.ts`](mcp-server/src/mcp.ts), [`reflect.ts`](mcp-server/src/reflect.ts)):**
+  - Removed silent `throwOnError = false` swallowing in `listCollection` so HTTP `429` / `5xx` errors surface directly as MCP errors instead of returning empty `[]`.
+  - Wrapped `/mcp` and `/viewer/reflect` in [`index.ts`](mcp-server/src/index.ts) to return clean `429` / `500` JSON instead of Cloudflare Error `1101` HTML when `resolveTokenUid` or Firestore throws, and bound `FirestoreClient`'s `fetch` wrapper cleanly for Cloudflare Workers isolates.
+  - Added `:runQuery` (`structuredQuery`) event queries (`listEventsSince`, `listEventsByTypes`, `listEventsByPayRefs`, single-doc `getEvent`) and wired `get_brief` (window start - 1 day), `get_work_summary` (`work`/`void` types only), `get_yap_context` (14-day window + `study`/`void` types), `checkMoneyBatch` (`payRef` + companion `void` lookup), and `delete_journal` (`getEvent`) off full-collection `listEvents` scans.
+- **Digital Sumit schema, `get_yap_context` anchor priority & Viewer ([`reflect.ts`](mcp-server/src/reflect.ts), [`profile_fact.dart`](app/lib/domain/profile_fact.dart), [`reflect_me_tab.dart`](app/lib/features/viewer/reflect/reflect_me_tab.dart), [`firestore.rules`](firestore.rules), [`SKILL.md`](skills/starting-again/SKILL.md), [`agent_skill.dart`](app/lib/core/agent_skill.dart)):**
+  - Expanded `FACT_SECTIONS` / `ProfileFactSection` with `preferences`, `career`, `finances`, and `health`; added optional `confidence` (`high|medium|low`) and `note` fields on `ProfileFact` (rendered in [`ReflectMeTab`](app/lib/features/viewer/reflect/reflect_me_tab.dart) Confirmed & Guesses views) and updated `firestore.rules` schema comments via `firestore-rules-author`.
+  - Made explicit `id` deduplication in `propose_profile_fact` idempotent (`skipWrite`) and upgraded `get_yap_context` confirmed-fact selection to prioritize core anchor sections (`preferences`, `values`, `goals`, `limits`) up to 60 facts.
+- **Curated Digital Sumit seed planner & dry-run ([`digital_sumit_seed.ts`](mcp-server/src/digital_sumit_seed.ts), [`scripts/seed-digital-sumit.ts`](mcp-server/scripts/seed-digital-sumit.ts)):**
+  - Kept all personal seed records inside gitignored `backfill/digital_sumit_seed_input.json` and generated dry-run preview (`backfill/digital_sumit_import_plan.json` and `backfill/digital_sumit_import_review.md`): **37 `proposed` profile facts**, **1 commitment**, **10 projects**, **0 errors** (explicitly excluding volatile daily metrics, outdated targets, unconfirmed ownership, and private `cd`).
+- **Verified & Deployed (`2026-12-21`):**
+  - `mcp-server/`: `npm run typecheck` clean; `npm test` (`39 passed, 0 failed`). Deployed Worker to `https://starting-again-mcp.starting-again.workers.dev` (Version ID `66941a47-cc51-4cd0-b247-fad52dfa28e2`).
+  - `app/`: `dart format --output=none --set-exit-if-changed lib test` (`92 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`97 passed, 14 skipped` optional backfill fixture tests), `flutter build web --release` (`✓ Built build/web`).
+  - Firebase deploy (`starting-again-tracker`): released `firestore.rules` and deployed 40 Hosting files to `https://starting-again-tracker.web.app`.
+  - Live `seed-digital-sumit.ts apply` probe verified clean JSON `HTTP 429` (`{"error":"Firestore token lookup 429"}`) — Spark daily quota reset (midnight PT / `13:30 IST`) needed before running `apply --yes`.
+
 
 ## 2026-12-21: Reflect Visual & UX Redesign + Office-Day Commute Fix
 - **Reflect analytics & visual overhaul ([`reflect_analytics.dart`](app/lib/domain/viewer/reflect_analytics.dart), [`app/lib/features/viewer/reflect/`](app/lib/features/viewer/reflect/), [`day_screen.dart`](app/lib/features/viewer/day/day_screen.dart)):**

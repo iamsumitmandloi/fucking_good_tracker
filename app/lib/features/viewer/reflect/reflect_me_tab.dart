@@ -390,7 +390,16 @@ class _ReflectMeTabState extends State<ReflectMeTab> {
                           spacing: 8,
                           runSpacing: 4,
                           children: [
-                            ReflectPill(f.section.heading),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                ReflectPill(f.section.heading),
+                                if (f.confidence != null)
+                                  Tag('${f.confidence!.wire} conf'),
+                              ],
+                            ),
                             Text(
                               factSourceLabel(f.source),
                               style: small(context, dim: true, size: 11),
@@ -400,6 +409,10 @@ class _ReflectMeTabState extends State<ReflectMeTab> {
                       ),
                       const SizedBox(height: 6),
                       SelectableText(f.text, style: reflectProseStyle(context)),
+                      if (f.note != null && f.note!.trim().isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(f.note!.trim(), style: small(context, dim: true)),
+                      ],
                       if (f.evidence.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         _EvidenceStrip(
@@ -634,6 +647,7 @@ class _ConfirmedFactRow extends StatelessWidget {
         : 'guess you confirmed';
     final meta = [
       factSourceLabel(fact.source),
+      if (fact.confidence != null) '${fact.confidence!.wire} conf',
       if (fact.timesSeen > 1) 'seen ${fact.timesSeen}×',
     ].join(' · ');
     final sourceTap = _resolveSourceTap(
@@ -655,6 +669,10 @@ class _ConfirmedFactRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SelectableText(fact.text, style: reflectProseStyle(context)),
+                if (fact.note != null && fact.note!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(fact.note!.trim(), style: small(context, dim: true)),
+                ],
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,

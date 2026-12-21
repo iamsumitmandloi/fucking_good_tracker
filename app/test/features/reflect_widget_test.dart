@@ -117,11 +117,23 @@ void main() {
       timesSeen: 2,
     ),
     ProfileFact(
+      id: 'f-pref',
+      section: ProfileFactSection.preferences,
+      text: 'Blunt feedback, no motivational padding.',
+      kind: ProfileFactKind.stated,
+      status: ProfileFactStatus.confirmed,
+      confidence: ProfileFactConfidence.high,
+      note: 'Stated preference.',
+      source: FactSource(type: 'chat', date: '2026-12-16'),
+    ),
+    ProfileFact(
       id: 'f-guess-1',
       section: ProfileFactSection.triggers,
       text: 'Afternoon slump around 4pm drives extra smoking.',
       kind: ProfileFactKind.inferred,
       status: ProfileFactStatus.proposed,
+      confidence: ProfileFactConfidence.medium,
+      note: 'Exceptions on off days.',
       source: FactSource(type: 'review', date: '2026-11-17'),
       evidence: ['2026-11-15', '2026-11-17'],
     ),
@@ -515,6 +527,10 @@ void main() {
       // Phone SegmentedBar is hidden on desktop split; all three sections visible together
       expect(find.byKey(const Key('me-subtab-confirmed')), findsNothing);
       expect(find.text('GOALS'), findsOneWidget);
+      expect(find.text('PREFERENCES'), findsOneWidget);
+      expect(find.text('Stated preference.'), findsOneWidget);
+      expect(find.text('medium conf'), findsOneWidget);
+      expect(find.text('Exceptions on off days.'), findsOneWidget);
       expect(find.text('Guesses'), findsOneWidget);
       expect(find.text('History'), findsOneWidget);
 

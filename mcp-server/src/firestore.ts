@@ -148,6 +148,10 @@ export interface FirestoreReviewDoc {
 export type ProfileFactSection =
   | 'goals'
   | 'values'
+  | 'preferences'
+  | 'career'
+  | 'finances'
+  | 'health'
   | 'people'
   | 'triggers'
   | 'what_helps'
@@ -157,6 +161,7 @@ export type ProfileFactSection =
 
 export type ProfileFactKind = 'stated' | 'inferred';
 export type ProfileFactStatus = 'proposed' | 'confirmed' | 'retired';
+export type ProfileFactConfidence = 'high' | 'medium' | 'low';
 
 export interface FactSource {
   type: 'yap' | 'review' | 'chat' | 'user';
@@ -171,6 +176,8 @@ export interface FirestoreProfileFactDoc {
   text: string;
   kind: ProfileFactKind;
   status: ProfileFactStatus;
+  confidence?: ProfileFactConfidence | null;
+  note?: string | null;
   source: FactSource;
   createdAt: string;
   confirmedAt?: string | null;
@@ -369,11 +376,20 @@ export class FirestoreClient {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly sa: ServiceAccount;
+  private readonly fetcher: typeof fetch;
+  private readonly tokenProvider?: () => Promise<string>;
 
-  constructor(projectId: string, databaseId: string, sa: ServiceAccount) {
+  constructor(
+    projectId: string,
+    databaseId: string,
+    sa: ServiceAccount,
+    opts?: { fetcher?: typeof fetch; tokenProvider?: () => Promise<string> },
+  ) {
     this.projectId = projectId;
     this.databaseId = databaseId;
     this.sa = sa;
+    this.fetcher = opts?.fetcher ?? ((input, init) => fetch(input, init));
+    this.tokenProvider = opts?.tokenProvider;
   }
 
   private get baseUrl(): string {
@@ -381,7 +397,9 @@ export class FirestoreClient {
   }
 
   private async headers(): Promise<Record<string, string>> {
-    const token = await getAccessToken(this.sa);
+    const token = this.tokenProvider
+      ? await this.tokenProvider()
+      : await getAccessToken(this.sa);
     return {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
@@ -390,7 +408,7 @@ export class FirestoreClient {
 
   async resolveTokenUid(rawBearer: string): Promise<string | null> {
     const hash = await sha256Hex(rawBearer);
-    const res = await fetch(`${this.baseUrl}/mcpTokens/${hash}`, {
+    const res = await this.fetcher(`${this.baseUrl}/mcpTokens/${hash}`, {
       headers: await this.headers(),
     });
     if (res.status === 404) return null;
@@ -405,7 +423,6 @@ export class FirestoreClient {
   private async listCollection<T>(
     uid: string,
     collection: string,
-    throwOnError = false,
   ): Promise<T[]> {
     const out: T[] = [];
     let pageToken: string | undefined;
@@ -414,14 +431,11 @@ export class FirestoreClient {
       const url = new URL(`${this.baseUrl}/users/${uid}/${collection}`);
       url.searchParams.set('pageSize', '500');
       if (pageToken) url.searchParams.set('pageToken', pageToken);
-      const res = await fetch(url.toString(), { headers: hdrs });
+      const res = await this.fetcher(url.toString(), { headers: hdrs });
       if (!res.ok) {
-        if (throwOnError) {
-          throw new Error(
-            `Firestore ${collection} list ${res.status}: ${await res.text()}`,
-          );
-        }
-        return out;
+        throw new Error(
+          `Firestore ${collection} list ${res.status}: ${await res.text()}`,
+        );
       }
       const json = (await res.json()) as {
         documents?: FsDoc[];
@@ -435,8 +449,38 @@ export class FirestoreClient {
     return out;
   }
 
+  private async runEventsQuery(
+    uid: string,
+    where: Record<string, unknown>,
+    label: string,
+  ): Promise<FirestoreEventDoc[]> {
+    const res = await this.fetcher(`${this.baseUrl}/users/${uid}:runQuery`, {
+      method: 'POST',
+      headers: await this.headers(),
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'events' }],
+          where,
+        },
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Firestore events ${label} ${res.status}: ${await res.text()}`,
+      );
+    }
+    const rows = (await res.json()) as Array<{ document?: FsDoc }>;
+    const out: FirestoreEventDoc[] = [];
+    for (const row of rows) {
+      if (row.document) {
+        out.push(decodeDoc<FirestoreEventDoc>(row.document));
+      }
+    }
+    return out;
+  }
+
   private async getDoc<T>(relativePath: string): Promise<T | null> {
-    const res = await fetch(`${this.baseUrl}/${relativePath}`, {
+    const res = await this.fetcher(`${this.baseUrl}/${relativePath}`, {
       headers: await this.headers(),
     });
     if (res.status === 404) return null;
@@ -453,7 +497,7 @@ export class FirestoreClient {
     data: Record<string, unknown>,
     label: string,
   ): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/${relativePath}`, {
+    const res = await this.fetcher(`${this.baseUrl}/${relativePath}`, {
       method: 'PATCH',
       headers: await this.headers(),
       body: JSON.stringify({ fields: encodeFields(data) }),
@@ -466,7 +510,7 @@ export class FirestoreClient {
   }
 
   private async deleteDoc(relativePath: string, label: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/${relativePath}`, {
+    const res = await this.fetcher(`${this.baseUrl}/${relativePath}`, {
       method: 'DELETE',
       headers: await this.headers(),
     });
@@ -482,8 +526,97 @@ export class FirestoreClient {
     return this.getDoc<FirestoreUserProfileDoc>(`users/${uid}`);
   }
 
+  async getEvent(uid: string, id: string): Promise<FirestoreEventDoc | null> {
+    return this.getDoc<FirestoreEventDoc>(
+      `users/${uid}/events/${encodeURIComponent(id)}`,
+    );
+  }
+
   async listEvents(uid: string): Promise<FirestoreEventDoc[]> {
-    return this.listCollection<FirestoreEventDoc>(uid, 'events', true);
+    return this.listCollection<FirestoreEventDoc>(uid, 'events');
+  }
+
+  async listEventsSince(
+    uid: string,
+    sinceDate: string,
+  ): Promise<FirestoreEventDoc[]> {
+    return this.runEventsQuery(
+      uid,
+      {
+        fieldFilter: {
+          field: { fieldPath: 'date' },
+          op: 'GREATER_THAN_OR_EQUAL',
+          value: { stringValue: sinceDate },
+        },
+      },
+      'query(since)',
+    );
+  }
+
+  async listEventsByTypes(
+    uid: string,
+    types: string[],
+  ): Promise<FirestoreEventDoc[]> {
+    if (types.length === 0) return [];
+    const byId = new Map<string, FirestoreEventDoc>();
+    for (let i = 0; i < types.length; i += 30) {
+      const chunk = types.slice(i, i + 30);
+      const rows = await this.runEventsQuery(
+        uid,
+        {
+          fieldFilter: {
+            field: { fieldPath: 'type' },
+            op: 'IN',
+            value: { arrayValue: { values: chunk.map((t) => ({ stringValue: t })) } },
+          },
+        },
+        'query(types)',
+      );
+      for (const r of rows) byId.set(r.id, r);
+    }
+    return Array.from(byId.values());
+  }
+
+  async listEventsByPayRefs(
+    uid: string,
+    payRefs: string[],
+  ): Promise<FirestoreEventDoc[]> {
+    if (payRefs.length === 0) return [];
+    const byId = new Map<string, FirestoreEventDoc>();
+    for (let i = 0; i < payRefs.length; i += 30) {
+      const chunk = payRefs.slice(i, i + 30);
+      const rows = await this.runEventsQuery(
+        uid,
+        {
+          fieldFilter: {
+            field: { fieldPath: 'payRef' },
+            op: 'IN',
+            value: { arrayValue: { values: chunk.map((r) => ({ stringValue: r })) } },
+          },
+        },
+        'query(payRef)',
+      );
+      for (const r of rows) byId.set(r.id, r);
+    }
+    const matchedIds = Array.from(byId.keys());
+    for (let i = 0; i < matchedIds.length; i += 30) {
+      const chunk = matchedIds.slice(i, i + 30);
+      const voids = await this.runEventsQuery(
+        uid,
+        {
+          fieldFilter: {
+            field: { fieldPath: 'label' },
+            op: 'IN',
+            value: { arrayValue: { values: chunk.map((id) => ({ stringValue: id })) } },
+          },
+        },
+        'query(voids)',
+      );
+      for (const v of voids) {
+        if (v.type === 'void') byId.set(v.id, v);
+      }
+    }
+    return Array.from(byId.values());
   }
 
   async createEventsIdempotent(
@@ -497,7 +630,7 @@ export class FirestoreClient {
     for (const ev of events) {
       const url = new URL(`${this.baseUrl}/users/${uid}/events`);
       url.searchParams.set('documentId', ev.id);
-      const res = await fetch(url.toString(), {
+      const res = await this.fetcher(url.toString(), {
         method: 'POST',
         headers: hdrs,
         body: JSON.stringify({

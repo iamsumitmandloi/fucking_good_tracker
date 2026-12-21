@@ -12,6 +12,7 @@ import type {
   JournalPlan,
   JournalProposedEvent,
   JournalTurn,
+  ProfileFactConfidence,
   ProfileFactKind,
   ProfileFactSection,
   ProfileFactStatus,
@@ -44,6 +45,10 @@ export const REVIEW_LEVELS = new Set<ReviewLevel>([
 export const FACT_SECTIONS = new Set<ProfileFactSection>([
   'goals',
   'values',
+  'preferences',
+  'career',
+  'finances',
+  'health',
   'people',
   'triggers',
   'what_helps',
@@ -52,11 +57,23 @@ export const FACT_SECTIONS = new Set<ProfileFactSection>([
   'patterns',
 ]);
 
+export const ANCHOR_FACT_SECTIONS = new Set<ProfileFactSection>([
+  'preferences',
+  'values',
+  'goals',
+  'limits',
+]);
+
 export const FACT_KINDS = new Set<ProfileFactKind>(['stated', 'inferred']);
 export const FACT_STATUSES = new Set<ProfileFactStatus>([
   'proposed',
   'confirmed',
   'retired',
+]);
+export const FACT_CONFIDENCES = new Set<ProfileFactConfidence>([
+  'high',
+  'medium',
+  'low',
 ]);
 export const JOURNAL_INPUTS = new Set<JournalInputKind>([
   'chat',
@@ -375,20 +392,28 @@ export function buildYapContext(params: {
     topics: j.topics ?? [],
   }));
 
-  const confirmedFacts = facts
-    .filter((f) => f.status === 'confirmed')
-    .sort((a, b) => {
-      const ka = a.lastSeenAt ?? a.confirmedAt ?? a.createdAt ?? '';
-      const kb = b.lastSeenAt ?? b.confirmedAt ?? b.createdAt ?? '';
-      const cmp = kb.localeCompare(ka);
-      return cmp !== 0 ? cmp : (b.timesSeen ?? 1) - (a.timesSeen ?? 1);
-    })
-    .slice(0, 30)
+  const byRecency = (a: FirestoreProfileFactDoc, b: FirestoreProfileFactDoc) => {
+    const ka = a.lastSeenAt ?? a.confirmedAt ?? a.createdAt ?? '';
+    const kb = b.lastSeenAt ?? b.confirmedAt ?? b.createdAt ?? '';
+    const cmp = kb.localeCompare(ka);
+    return cmp !== 0 ? cmp : (b.timesSeen ?? 1) - (a.timesSeen ?? 1);
+  };
+  const allConfirmed = facts.filter((f) => f.status === 'confirmed').sort(byRecency);
+  const anchorConfirmed = allConfirmed.filter((f) =>
+    ANCHOR_FACT_SECTIONS.has(f.section),
+  );
+  const otherConfirmed = allConfirmed.filter(
+    (f) => !ANCHOR_FACT_SECTIONS.has(f.section),
+  );
+  const confirmedFacts = [...anchorConfirmed, ...otherConfirmed]
+    .slice(0, 60)
     .map((f) => ({
       id: f.id,
       section: f.section,
       text: f.text,
       kind: f.kind,
+      ...(f.confidence ? { confidence: f.confidence } : {}),
+      ...(f.note ? { note: f.note } : {}),
       source: f.source,
       timesSeen: f.timesSeen,
       lastSeenAt: f.lastSeenAt ?? null,
@@ -798,6 +823,7 @@ export function normalizeProposeFactArgs(
   fact?: FirestoreProfileFactDoc;
   superseded?: FirestoreProfileFactDoc;
   deduplicated?: boolean;
+  skipWrite?: boolean;
   error?: string;
 } {
   const nowIso = now.toISOString();
@@ -815,6 +841,16 @@ export function normalizeProposeFactArgs(
   if (!FACT_KINDS.has(kind)) {
     return { error: 'kind must be stated or inferred' };
   }
+
+  let confidence: ProfileFactConfidence | null = null;
+  if (args.confidence !== undefined && args.confidence !== null && String(args.confidence).trim() !== '') {
+    const rawConf = cleanKey(args.confidence) as ProfileFactConfidence | null;
+    if (!rawConf || !FACT_CONFIDENCES.has(rawConf)) {
+      return { error: 'confidence must be one of high, medium, low' };
+    }
+    confidence = rawConf;
+  }
+  const note = cleanStr(args.note, 500);
 
   const requestedStatus = cleanKey(args.status);
   const confirmedByUser = Boolean(
@@ -836,6 +872,18 @@ export function normalizeProposeFactArgs(
     targetToSupersede = existing.find((f) => f.id === supersedesId);
     if (!targetToSupersede) {
       return { error: `No profile fact with id ${supersedesId}` };
+    }
+  }
+
+  const explicitId = cleanStr(args.id, 128);
+  if (explicitId && !targetToSupersede) {
+    const existingById = existing.find((f) => f.id === explicitId);
+    if (existingById) {
+      return {
+        deduplicated: true,
+        skipWrite: true,
+        fact: existingById,
+      };
     }
   }
 
@@ -874,6 +922,8 @@ export function normalizeProposeFactArgs(
         deduplicated: true,
         fact: {
           ...dup,
+          ...(confidence ? { confidence } : {}),
+          ...(note ? { note } : {}),
           evidence: mergedEvidence,
           timesSeen: (dup.timesSeen ?? 1) + 1,
           lastSeenAt: nowIso,
@@ -884,8 +934,7 @@ export function normalizeProposeFactArgs(
   }
 
   const stamp = nowIso.slice(0, 19).replace(/[-:T]/g, '');
-  const id =
-    cleanStr(args.id, 128) ?? `pf_${stamp}_${existing.length + 1}`;
+  const id = explicitId ?? `pf_${stamp}_${existing.length + 1}`;
   const isConfirmed = kind === 'stated' && (confirmedByUser || Boolean(targetToSupersede));
   const validFrom =
     cleanStr(args.valid_from ?? args.validFrom, 10) ?? source.date;
@@ -896,6 +945,8 @@ export function normalizeProposeFactArgs(
     text: rawText,
     kind,
     status: isConfirmed ? 'confirmed' : 'proposed',
+    ...(confidence ? { confidence } : {}),
+    ...(note ? { note } : {}),
     source,
     createdAt: nowIso,
     confirmedAt: isConfirmed ? nowIso : null,
@@ -1020,6 +1071,7 @@ export function normalizePrincipleArgs(
 }
 
 export interface ViewerReflectBackend {
+  getEvent?(uid: string, id: string): Promise<FirestoreEventDoc | null>;
   listEvents(uid: string): Promise<FirestoreEventDoc[]>;
   createEventsIdempotent(
     uid: string,
@@ -1048,8 +1100,10 @@ export async function handleViewerReflectAction(
     const existing = journals.find((j) => j.id === id);
     await backend.deleteJournal(uid, id);
     const cdId = existing?.cdEventId ?? `cd_${id}`;
-    const events = await backend.listEvents(uid);
-    if (events.some((e) => e.id === cdId)) {
+    const hasCdEvent = backend.getEvent
+      ? (await backend.getEvent(uid, cdId)) != null
+      : (await backend.listEvents(uid)).some((e) => e.id === cdId);
+    if (hasCdEvent) {
       await backend.createEventsIdempotent(uid, [
         {
           id: `void_del_${safeIdPart(id, 90)}`,

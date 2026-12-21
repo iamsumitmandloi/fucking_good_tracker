@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
 import {
+  FirestoreClient,
   decodeDoc,
   encodeFields,
-  type FirestoreClient,
   type FirestoreCommitmentDoc,
   type FirestoreEventDoc,
   type FirestoreJournalDoc,
@@ -1755,4 +1756,358 @@ test('get_reviews filters by level, period overlap, newest first, and weekly_rev
   );
   const wkText = ((wkPrompt?.result as { messages: Array<{ content: { text: string } }> }).messages[0]).content.text;
   assert.ok(wkText.includes('get_reviews'));
+});
+
+test('FirestoreClient surfaces 429 quota errors instead of returning [] and executes bounded :runQuery calls', async () => {
+  const sa = { client_email: 'sa@test.iam.gserviceaccount.com', private_key: 'unused' };
+  const failingClient = new FirestoreClient('proj', '(default)', sa, {
+    tokenProvider: async () => 'tok',
+    fetcher: async () => new Response('Quota exceeded', { status: 429 }),
+  });
+
+  for (const call of [
+    () => failingClient.listReviews('u1'),
+    () => failingClient.listProfileFacts('u1'),
+    () => failingClient.listPrinciples('u1'),
+    () => failingClient.listProjects('u1'),
+    () => failingClient.listCommitments('u1'),
+    () => failingClient.listJournals('u1'),
+    () => failingClient.listEventsSince('u1', '2026-12-10'),
+    () => failingClient.listEventsByTypes('u1', ['work', 'void']),
+    () => failingClient.listEventsByPayRefs('u1', ['UTR1']),
+    () => failingClient.getEvent('u1', 'ev1'),
+  ]) {
+    await assert.rejects(call, /429/);
+  }
+
+  const seenQueries: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+  const client = new FirestoreClient('proj', '(default)', sa, {
+    tokenProvider: async () => 'tok',
+    fetcher: async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      seenQueries.push({ url, method, body });
+
+      if (url.endsWith('/events/missing')) {
+        return new Response('Not found', { status: 404 });
+      }
+      if (url.endsWith('/events/cd_j1')) {
+        return new Response(
+          JSON.stringify({ fields: encodeFields({ id: 'cd_j1', date: '2026-12-20', type: 'cd', approx: false, source: 'mcp' }) }),
+          { status: 200 },
+        );
+      }
+
+      const where = (body?.structuredQuery as { where?: { fieldFilter?: { field?: { fieldPath?: string } } } })?.where;
+      const fieldPath = where?.fieldFilter?.field?.fieldPath;
+      if (fieldPath === 'payRef') {
+        return new Response(
+          JSON.stringify([
+            { readTime: '2026-12-21T00:00:00Z' },
+            {
+              document: {
+                fields: encodeFields({
+                  id: 'sp_1',
+                  date: '2026-12-20',
+                  type: 'spend',
+                  amountInr: 120,
+                  category: 'food.eating_out',
+                  payRef: 'UTR1',
+                  approx: false,
+                  source: 'mcp',
+                }),
+              },
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (fieldPath === 'label') {
+        return new Response(
+          JSON.stringify([
+            {
+              document: {
+                fields: encodeFields({
+                  id: 'void_1',
+                  date: '2026-12-21',
+                  type: 'void',
+                  label: 'sp_1',
+                  approx: false,
+                  source: 'mcp',
+                }),
+              },
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify([{ readTime: '2026-12-21T00:00:00Z' }]), { status: 200 });
+    },
+  });
+
+  assert.equal(await client.getEvent('u1', 'missing'), null);
+  assert.equal((await client.getEvent('u1', 'cd_j1'))?.id, 'cd_j1');
+
+  const sinceEmpty = await client.listEventsSince('u1', '2026-12-10');
+  assert.deepEqual(sinceEmpty, []);
+  const payRes = await client.listEventsByPayRefs('u1', ['UTR1']);
+  assert.deepEqual(payRes.map((e) => e.id).sort(), ['sp_1', 'void_1']);
+  assert.equal(seenQueries.filter((q) => q.url.includes(':runQuery')).length, 3);
+});
+
+test('bounded event query paths skip full-collection listEvents and Digital Sumit sections/anchors work', async () => {
+  class QueryTrackingBackend extends MemoryBackend {
+    calls: string[] = [];
+
+    override async listEvents(uid: string): Promise<FirestoreEventDoc[]> {
+      this.calls.push('listEvents');
+      return super.listEvents(uid);
+    }
+
+    async listEventsSince(uid: string, sinceDate: string): Promise<FirestoreEventDoc[]> {
+      this.calls.push(`listEventsSince:${sinceDate}`);
+      return (await super.listEvents(uid)).filter((e) => e.date >= sinceDate);
+    }
+
+    async listEventsByTypes(uid: string, types: string[]): Promise<FirestoreEventDoc[]> {
+      this.calls.push(`listEventsByTypes:${types.join(',')}`);
+      return (await super.listEvents(uid)).filter((e) => types.includes(e.type));
+    }
+
+    async listEventsByPayRefs(uid: string, payRefs: string[]): Promise<FirestoreEventDoc[]> {
+      this.calls.push(`listEventsByPayRefs:${payRefs.join(',')}`);
+      const matched = (await super.listEvents(uid)).filter(
+        (e) => e.payRef && payRefs.includes(e.payRef),
+      );
+      const ids = new Set(matched.map((m) => m.id));
+      const voids = (await super.listEvents(uid)).filter(
+        (e) => e.type === 'void' && e.label && ids.has(e.label),
+      );
+      return [...matched, ...voids];
+    }
+
+    async getEvent(uid: string, id: string): Promise<FirestoreEventDoc | null> {
+      this.calls.push(`getEvent:${id}`);
+      return (await super.listEvents(uid)).find((e) => e.id === id) ?? null;
+    }
+  }
+
+  const db = new QueryTrackingBackend();
+  const t = new Date('2026-12-21T06:00:00.000Z');
+  const call = (id: number, name: string, args: Record<string, unknown>) =>
+    handleMcpRpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      'u-opt',
+      db,
+      t,
+    );
+  const parse = (r: unknown) =>
+    JSON.parse(((r as { result: { content: Array<{ text: string }> } }).result.content[0]).text);
+  const isErr = (r: unknown) => (r as { result: { isError?: boolean } }).result.isError === true;
+
+  await db.createEventsIdempotent('u-opt', [
+    {
+      id: 'old_study',
+      date: '2026-11-15',
+      type: 'study',
+      qty: 30,
+      unit: 'min',
+      label: 'DSA',
+      approx: false,
+      source: 'mcp',
+    },
+    {
+      id: 'recent_cig',
+      date: '2026-12-20',
+      type: 'cigarette',
+      qty: 2,
+      approx: false,
+      source: 'mcp',
+    },
+    {
+      id: 'work_1',
+      date: '2026-12-19',
+      type: 'work',
+      label: 'starting_again',
+      category: 'feature',
+      note: 'Quota fix',
+      approx: false,
+      source: 'mcp',
+    },
+    {
+      id: 'sp_existing',
+      date: '2026-12-20',
+      type: 'spend',
+      amountInr: 40,
+      category: 'food.tea_coffee',
+      payRef: 'UTR_DUP',
+      approx: false,
+      source: 'mcp',
+    },
+    {
+      id: 'void_dup',
+      date: '2026-12-21',
+      type: 'void',
+      label: 'sp_existing',
+      approx: false,
+      source: 'mcp',
+    },
+  ]);
+
+  // 1. New sections, confidence, note, invalid confidence rejection, and idempotent explicit id.
+  assert.ok(
+    isErr(
+      await call(1, 'propose_profile_fact', {
+        section: 'preferences',
+        text: 'Blunt feedback',
+        confidence: 'extreme',
+      }),
+    ),
+  );
+  const pref = parse(
+    await call(2, 'propose_profile_fact', {
+      id: 'seed_cm14',
+      section: 'preferences',
+      text: 'Blunt, casual, action first',
+      kind: 'stated',
+      confidence: 'high',
+      note: 'From memory preferences',
+      confirmed_by_user: true,
+      source: { type: 'chat', date: '2026-12-16', label: 'memory: preferences' },
+    }),
+  );
+  assert.equal(pref.saved.id, 'seed_cm14');
+  assert.equal(pref.saved.status, 'confirmed');
+  assert.equal(pref.saved.confidence, 'high');
+  assert.equal(pref.saved.note, 'From memory preferences');
+
+  // Re-running same explicit id must not overwrite or throw.
+  const prefReplay = parse(
+    await call(3, 'propose_profile_fact', {
+      id: 'seed_cm14',
+      section: 'preferences',
+      text: 'Different wording ignored on idempotent seed replay',
+      kind: 'stated',
+      source: { type: 'chat', date: '2026-12-16' },
+    }),
+  );
+  assert.equal(prefReplay.deduplicated, true);
+  assert.equal(prefReplay.saved.text, 'Blunt, casual, action first');
+
+  // Seed 65 confirmed pattern facts to ensure anchor preference fact isn't evicted by the 60-fact cap.
+  for (let i = 0; i < 65; i++) {
+    await db.saveProfileFact('u-opt', {
+      id: `pat_${i}`,
+      section: 'patterns',
+      text: `Pattern ${i}`,
+      kind: 'inferred',
+      status: 'confirmed',
+      source: { type: 'review', date: '2026-12-20' },
+      createdAt: '2026-12-20T10:00:00.000Z',
+      confirmedAt: '2026-12-20T10:00:00.000Z',
+      lastSeenAt: '2026-12-21T05:00:00.000Z',
+      evidence: [],
+      timesSeen: 1,
+    });
+  }
+
+  // 2. Bounded queries on get_brief, get_work_summary, get_yap_context, log_events(pay_ref), delete_journal.
+  await call(4, 'get_brief', { days: 7 });
+  await call(5, 'get_work_summary', { days: 90 });
+  const yapCtx = parse(await call(6, 'get_yap_context', { date: '2026-12-21' }));
+  assert.equal(yapCtx.profile.length, 60);
+  assert.ok(
+    (yapCtx.profile as Array<{ id: string }>).some((f) => f.id === 'seed_cm14'),
+    'Anchor preferences fact must stay in get_yap_context even with 65 newer pattern facts',
+  );
+  assert.ok(
+    (yapCtx.openThreads as string[]).some((s) => s.includes('2026-11-15')),
+    'get_yap_context still knows last study date across history via study query',
+  );
+
+  // Voided UTR_DUP is allowed again via listEventsByPayRefs.
+  const logRes = parse(
+    await call(7, 'log_events', {
+      request_id: 'req-pay-ok',
+      events: [
+        {
+          date: '2026-12-21',
+          type: 'spend',
+          amount_inr: 40,
+          category: 'food.tea_coffee',
+          pay_ref: 'UTR_DUP',
+        },
+      ],
+    }),
+  );
+  assert.equal(logRes.added, 1);
+
+  const savedJ = parse(
+    await call(8, 'save_journal', {
+      request_id: 'j-opt-1',
+      date: '2026-12-21',
+      summary: 'Test journal',
+    }),
+  );
+  await handleViewerReflectAction(
+    { action: 'delete_journal', id: savedJ.saved.id },
+    'u-opt',
+    db,
+    t,
+  );
+
+  assert.ok(!db.calls.includes('listEvents'), `Expected bounded queries only, got: ${db.calls.join(', ')}`);
+  assert.ok(db.calls.includes('listEventsSince:2026-12-14'));
+  assert.ok(db.calls.includes('listEventsSince:2026-12-08'));
+  assert.ok(db.calls.includes('listEventsByTypes:work,void'));
+  assert.ok(db.calls.includes('listEventsByTypes:study,void'));
+  assert.ok(db.calls.includes('listEventsByPayRefs:UTR_DUP'));
+  assert.ok(db.calls.includes(`getEvent:${savedJ.cdEventId}`));
+});
+
+test('worker /mcp returns clean 429 JSON when Firestore token lookup hits quota', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === 'https://oauth2.googleapis.com/token') {
+      return new Response(
+        JSON.stringify({ access_token: 'mock-sa-token', expires_in: 3600 }),
+        { status: 200 },
+      );
+    }
+    return new Response('Quota exceeded', { status: 429 });
+  }) as typeof fetch;
+
+  try {
+    const res = await worker.fetch(
+      new Request('https://example.workers.dev/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer sa_test_token',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+      }),
+      {
+        FIREBASE_PROJECT_ID: 'proj',
+        FIREBASE_DATABASE_ID: '(default)',
+        FIREBASE_WEB_API_KEY: 'key',
+        FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+          client_email: 'sa@test.iam.gserviceaccount.com',
+          private_key: privateKey,
+        }),
+      },
+    );
+    assert.equal(res.status, 429);
+    const body = (await res.json()) as { error?: string };
+    assert.match(body.error ?? '', /429/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

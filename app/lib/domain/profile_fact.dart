@@ -6,6 +6,10 @@ import '../core/cells.dart';
 enum ProfileFactSection {
   goals('goals', 'GOALS'),
   valuesSection('values', 'VALUES'),
+  preferences('preferences', 'PREFERENCES'),
+  career('career', 'CAREER'),
+  finances('finances', 'FINANCES'),
+  health('health', 'HEALTH'),
   people('people', 'PEOPLE'),
   triggers('triggers', 'TRIGGERS'),
   whatHelps('what_helps', 'WHAT HELPS'),
@@ -21,6 +25,23 @@ enum ProfileFactSection {
     final key = cellStrOrNull(raw)?.toLowerCase();
     for (final s in values) {
       if (s.wire == key) return s;
+    }
+    return null;
+  }
+}
+
+enum ProfileFactConfidence {
+  high('high'),
+  medium('medium'),
+  low('low');
+
+  const ProfileFactConfidence(this.wire);
+  final String wire;
+
+  static ProfileFactConfidence? tryParse(Object? raw) {
+    final key = cellStrOrNull(raw)?.toLowerCase();
+    for (final c in values) {
+      if (c.wire == key) return c;
     }
     return null;
   }
@@ -104,6 +125,8 @@ class ProfileFact extends Equatable {
     required this.kind,
     required this.status,
     required this.source,
+    this.confidence,
+    this.note,
     this.createdAt,
     this.confirmedAt,
     this.lastSeenAt,
@@ -121,6 +144,8 @@ class ProfileFact extends Equatable {
   final String text;
   final ProfileFactKind kind;
   final ProfileFactStatus status;
+  final ProfileFactConfidence? confidence;
+  final String? note;
   final FactSource source;
   final DateTime? createdAt;
   final DateTime? confirmedAt;
@@ -152,6 +177,8 @@ class ProfileFact extends Equatable {
       text: text,
       kind: ProfileFactKind.tryParse(d['kind']),
       status: ProfileFactStatus.tryParse(d['status']),
+      confidence: ProfileFactConfidence.tryParse(d['confidence']),
+      note: cellStrOrNull(d['note']),
       source: FactSource.fromMap(d['source']),
       createdAt: cellTimestamp(d['createdAt'] ?? d['created_at']),
       confirmedAt: cellTimestamp(d['confirmedAt'] ?? d['confirmed_at']),
@@ -172,6 +199,8 @@ class ProfileFact extends Equatable {
     'text': text,
     'kind': kind.wire,
     'status': status.wire,
+    if (confidence != null) 'confidence': confidence!.wire,
+    'note': ?note,
     'source': source.toMap(),
     if (createdAt != null) 'createdAt': createdAt!.toUtc().toIso8601String(),
     if (confirmedAt != null)
@@ -193,6 +222,8 @@ class ProfileFact extends Equatable {
     text,
     kind,
     status,
+    confidence,
+    note,
     source,
     createdAt,
     confirmedAt,

@@ -119,24 +119,30 @@ export default {
     }
 
     if (url.pathname === '/viewer/reflect' && request.method === 'POST') {
-      const authHeader = request.headers.get('Authorization') ?? '';
-      const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
-      const idToken = bearerMatch ? bearerMatch[1].trim() : '';
-      if (!idToken) {
-        return unauthorizedResponse(origin, 'Missing Firebase ID token');
+      try {
+        const authHeader = request.headers.get('Authorization') ?? '';
+        const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+        const idToken = bearerMatch ? bearerMatch[1].trim() : '';
+        if (!idToken) {
+          return unauthorizedResponse(origin, 'Missing Firebase ID token');
+        }
+        const uid = await verifyFirebaseIdToken(env.FIREBASE_WEB_API_KEY, idToken);
+        if (!uid) {
+          return unauthorizedResponse(origin, 'Invalid Firebase ID token');
+        }
+        const body = (await request.json()) as Record<string, unknown>;
+        const db = new FirestoreClient(
+          env.FIREBASE_PROJECT_ID,
+          env.FIREBASE_DATABASE_ID || '(default)',
+          sa,
+        );
+        const res = await handleViewerReflectAction(body, uid, db);
+        return jsonResponse(res.data, res.status);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unexpected server error';
+        const status = /\b429\b/.test(msg) ? 429 : 500;
+        return jsonResponse({ error: msg }, status);
       }
-      const uid = await verifyFirebaseIdToken(env.FIREBASE_WEB_API_KEY, idToken);
-      if (!uid) {
-        return unauthorizedResponse(origin, 'Invalid Firebase ID token');
-      }
-      const body = (await request.json()) as Record<string, unknown>;
-      const db = new FirestoreClient(
-        env.FIREBASE_PROJECT_ID,
-        env.FIREBASE_DATABASE_ID || '(default)',
-        sa,
-      );
-      const res = await handleViewerReflectAction(body, uid, db);
-      return jsonResponse(res.data, res.status);
     }
 
     if (url.pathname !== '/mcp') {
@@ -178,32 +184,38 @@ export default {
       sa,
     );
 
-    let uid: string | null = null;
-    if (bearer.startsWith('sat_')) {
-      const verified = await verifyOAuthAccessToken(oauthSecret, bearer);
-      uid = verified?.uid ?? null;
-    } else {
-      uid = await db.resolveTokenUid(bearer);
-    }
-
-    if (!uid) {
-      return unauthorizedResponse(origin, 'Invalid or expired token');
-    }
-
-    const payload = (await request.json()) as JsonRpcRequest | JsonRpcRequest[];
-    if (Array.isArray(payload)) {
-      const replies = [];
-      for (const item of payload) {
-        const r = await handleMcpRpc(item, uid, db);
-        if (r) replies.push(r);
+    try {
+      let uid: string | null = null;
+      if (bearer.startsWith('sat_')) {
+        const verified = await verifyOAuthAccessToken(oauthSecret, bearer);
+        uid = verified?.uid ?? null;
+      } else {
+        uid = await db.resolveTokenUid(bearer);
       }
-      return jsonResponse(replies);
-    }
 
-    const reply = await handleMcpRpc(payload, uid, db);
-    if (!reply) {
-      return new Response(null, { status: 202, headers: CORS_HEADERS });
+      if (!uid) {
+        return unauthorizedResponse(origin, 'Invalid or expired token');
+      }
+
+      const payload = (await request.json()) as JsonRpcRequest | JsonRpcRequest[];
+      if (Array.isArray(payload)) {
+        const replies = [];
+        for (const item of payload) {
+          const r = await handleMcpRpc(item, uid, db);
+          if (r) replies.push(r);
+        }
+        return jsonResponse(replies);
+      }
+
+      const reply = await handleMcpRpc(payload, uid, db);
+      if (!reply) {
+        return new Response(null, { status: 202, headers: CORS_HEADERS });
+      }
+      return jsonResponse(reply);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected server error';
+      const status = /\b429\b/.test(msg) ? 429 : 500;
+      return jsonResponse({ error: msg }, status);
     }
-    return jsonResponse(reply);
   },
 };

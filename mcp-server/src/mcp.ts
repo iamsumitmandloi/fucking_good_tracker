@@ -10,6 +10,7 @@ import type {
   FirestoreUserProfileDoc,
 } from './firestore.ts';
 import {
+  FACT_CONFIDENCES,
   FACT_KINDS,
   FACT_SECTIONS,
   FACT_STATUSES,
@@ -40,6 +41,7 @@ import {
 import {
   buildBrief,
   buildWorkSummary,
+  dateRangeEnding,
   effectiveEvents,
   formatEventSummary,
   istToday,
@@ -112,6 +114,9 @@ export const PROJECT_STATUSES = new Set(['active', 'paused', 'shipped']);
 export interface TrackerBackend {
   getUserProfile(uid: string): Promise<FirestoreUserProfileDoc | null>;
   listEvents(uid: string): Promise<FirestoreEventDoc[]>;
+  listEventsSince?(uid: string, sinceDate: string): Promise<FirestoreEventDoc[]>;
+  listEventsByTypes?(uid: string, types: string[]): Promise<FirestoreEventDoc[]>;
+  listEventsByPayRefs?(uid: string, payRefs: string[]): Promise<FirestoreEventDoc[]>;
   createEventsIdempotent(
     uid: string,
     events: FirestoreEventDoc[],
@@ -388,13 +393,31 @@ async function checkMoneyBatch(
   const payRefs = new Set(rows.map((e) => e.payRef).filter((v): v is string => !!v));
   if (payRefs.size === 0) return null;
   const ids = new Set(rows.map((e) => e.id));
-  const stored = effectiveEvents(await backend.listEvents(uid));
+  const rawStored = backend.listEventsByPayRefs
+    ? await backend.listEventsByPayRefs(uid, Array.from(payRefs))
+    : await backend.listEvents(uid);
+  const stored = effectiveEvents(rawStored);
   for (const e of stored) {
     if (e.payRef && payRefs.has(e.payRef) && !ids.has(e.id) && !ignoreIds.has(e.id)) {
       return `pay_ref ${e.payRef} is already logged (event ${e.id}, ${e.date}). Duplicate alert? If it is a correction, use fix_event.`;
     }
   }
   return null;
+}
+
+function addDaysYmd(date: string, delta: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+}
+
+function mergeEventsById(
+  a: FirestoreEventDoc[],
+  b: FirestoreEventDoc[],
+): FirestoreEventDoc[] {
+  const byId = new Map<string, FirestoreEventDoc>();
+  for (const e of a) byId.set(e.id, e);
+  for (const e of b) byId.set(e.id, e);
+  return Array.from(byId.values());
 }
 
 const TOOLS = [
@@ -599,7 +622,7 @@ const TOOLS = [
   {
     name: 'get_yap_context',
     description:
-      'Read once at the start of a yap or daily review. Returns today so far (zeros as 0, missing as null), yesterday’s plan, last 7 daily reviews (use get_reviews for higher review levels or older date ranges), open threads, last 3 yap summaries, confirmed profile facts (up to 30, excluding proposed/retired), and all principles.',
+      'Read once at the start of a yap or daily review. Returns today so far (zeros as 0, missing as null), yesterday’s plan, last 7 daily reviews (use get_reviews for higher review levels or older date ranges), open threads, last 3 yap summaries, confirmed profile facts (up to 60, anchor preferences/values/goals/limits prioritized, excluding proposed/retired), and all principles.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -775,6 +798,15 @@ const TOOLS = [
         section: { type: 'string', enum: Array.from(FACT_SECTIONS) },
         text: { type: 'string', description: 'One concise line.' },
         kind: { type: 'string', enum: Array.from(FACT_KINDS) },
+        confidence: {
+          type: ['string', 'null'],
+          enum: [...Array.from(FACT_CONFIDENCES), null],
+          description: 'Optional evidence confidence: high, medium, or low.',
+        },
+        note: {
+          type: ['string', 'null'],
+          description: 'Optional caveat or context (e.g. unverified end date, exceptions).',
+        },
         source: {
           type: 'object',
           properties: {
@@ -1071,8 +1103,13 @@ export async function handleMcpRpc(
           typeof args.end_date === 'string' && DATE_RE.test(args.end_date)
             ? args.end_date
             : istToday(now);
+        const clampedDays = Math.max(1, Math.min(31, days));
+        const windowStart = dateRangeEnding(endDate, clampedDays)[0];
+        const sinceDate = addDaysYmd(windowStart, -1);
         const [events, commitments, projects] = await Promise.all([
-          backend.listEvents(uid),
+          backend.listEventsSince
+            ? backend.listEventsSince(uid, sinceDate)
+            : backend.listEvents(uid),
           backend.listCommitments(uid),
           backend.listProjects(uid),
         ]);
@@ -1221,7 +1258,9 @@ export async function handleMcpRpc(
             : istToday(now);
         const project = cleanStr(args.project);
         const [events, projects] = await Promise.all([
-          backend.listEvents(uid),
+          backend.listEventsByTypes
+            ? backend.listEventsByTypes(uid, ['work', 'void'])
+            : backend.listEvents(uid),
           backend.listProjects(uid),
         ]);
         return toolOk(
@@ -1235,6 +1274,16 @@ export async function handleMcpRpc(
           typeof args.date === 'string' && DATE_RE.test(args.date.trim())
             ? args.date.trim()
             : istToday(now);
+        const sinceDate = addDaysYmd(targetDate, -13);
+        const eventsPromise =
+          backend.listEventsSince && backend.listEventsByTypes
+            ? Promise.all([
+                backend.listEventsSince(uid, sinceDate),
+                backend.listEventsByTypes(uid, ['study', 'void']),
+              ]).then(([recent, studyAndVoids]) =>
+                mergeEventsById(recent, studyAndVoids),
+              )
+            : backend.listEvents(uid);
         const [
           events,
           journals,
@@ -1245,7 +1294,7 @@ export async function handleMcpRpc(
           userProfile,
           profileSummary,
         ] = await Promise.all([
-          backend.listEvents(uid),
+          eventsPromise,
           backend.listJournals(uid),
           backend.listReviews(uid),
           backend.listProfileFacts(uid),
@@ -1406,7 +1455,9 @@ export async function handleMcpRpc(
         if (norm.error || !norm.fact) {
           return toolError(id, norm.error ?? 'Invalid profile fact');
         }
-        await backend.saveProfileFact(uid, norm.fact);
+        if (!norm.skipWrite) {
+          await backend.saveProfileFact(uid, norm.fact);
+        }
         if (norm.superseded) {
           await backend.saveProfileFact(uid, norm.superseded);
         }

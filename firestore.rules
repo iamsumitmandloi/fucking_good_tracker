@@ -127,10 +127,12 @@ service cloud.firestore {
     // Owner read-only (client create, update, delete forbidden)
     // Fields:
     //   - id: string (required, == factId)
-    //   - section: 'goals' | 'values' | 'people' | 'triggers' | 'what_helps' | 'strengths' | 'limits' | 'patterns' (required)
+    //   - section: 'goals' | 'values' | 'preferences' | 'career' | 'finances' | 'health' | 'people' | 'triggers' | 'what_helps' | 'strengths' | 'limits' | 'patterns' (required)
     //   - text: string (required)
     //   - kind: 'stated' | 'inferred' (required)
     //   - status: 'proposed' | 'confirmed' | 'retired' (required)
+    //   - confidence: 'high' | 'medium' | 'low' | null (optional)
+    //   - note: string | null (optional)
     //   - source: {type: 'yap' | 'review' | 'chat' | 'user', id?: string | null, date: string, label?: string | null} (required)
     //   - createdAt: string (required, UTC ISO timestamp)
     //   - confirmedAt: string | null (optional)
