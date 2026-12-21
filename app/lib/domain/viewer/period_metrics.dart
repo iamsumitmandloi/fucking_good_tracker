@@ -374,7 +374,7 @@ List<PatternComparison> smokingPatterns(List<Event> events, List<String> days) {
       title: 'Office vs off day',
       aLabel: 'Office',
       bLabel: 'Off',
-      pickA: (i) => m.legs[i].isNotEmpty,
+      pickA: (i) => m.officeDays[i],
     ),
     pair(
       title: 'Day of week',

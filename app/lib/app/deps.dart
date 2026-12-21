@@ -1,5 +1,6 @@
 import '../core/clock.dart';
 import '../data/firebase/auth_repository.dart';
+import '../data/repo/commitments_repository.dart';
 import '../data/repo/events_repository.dart';
 import '../data/repo/mcp_token_repository.dart';
 import '../data/repo/projects_repository.dart';
@@ -12,6 +13,7 @@ class AppDeps {
     required this.clock,
     required this.auth,
     required this.events,
+    required this.commitments,
     required this.projects,
     required this.reflect,
     required this.settings,
@@ -21,6 +23,7 @@ class AppDeps {
   final Clock clock;
   final AuthRepository auth;
   final EventsRepository events;
+  final CommitmentsRepository commitments;
   final ProjectsRepository projects;
   final ReflectRepository reflect;
   final SettingsRepository settings;
@@ -30,6 +33,7 @@ class AppDeps {
     Clock clock = const SystemClock(),
     AuthStore? authStore,
     EventsStore? eventsStore,
+    CommitmentsStore? commitmentsStore,
     ProjectsStore? projectsStore,
     ReflectStore? reflectStore,
     SettingsStore? settingsStore,
@@ -40,6 +44,10 @@ class AppDeps {
       store: eventsStore ?? FirestoreEventsStore(),
       auth: auth,
       clock: clock,
+    );
+    final commitments = CommitmentsRepository(
+      store: commitmentsStore ?? FirestoreCommitmentsStore(),
+      auth: auth,
     );
     final projects = ProjectsRepository(
       store: projectsStore ?? FirestoreProjectsStore(),
@@ -61,6 +69,7 @@ class AppDeps {
       clock: clock,
       auth: auth,
       events: events,
+      commitments: commitments,
       projects: projects,
       reflect: reflect,
       settings: settings,

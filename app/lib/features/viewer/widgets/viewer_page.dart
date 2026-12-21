@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/clock.dart';
 import '../../../core/formatters.dart';
+import '../../../data/repo/commitments_repository.dart';
 import '../../../data/repo/events_repository.dart';
 import '../../../data/repo/projects_repository.dart';
 import '../../../data/repo/reflect_repository.dart';
@@ -25,8 +26,14 @@ class ViewerPage extends StatelessWidget {
         backgroundColor: context.colors.surface,
         onRefresh: () async {
           final events = context.read<EventsRepository>();
+          CommitmentsRepository? commitments;
           ProjectsRepository? projects;
           ReflectRepository? reflect;
+          try {
+            commitments = context.read<CommitmentsRepository>();
+          } on Object {
+            commitments = null;
+          }
           try {
             projects = context.read<ProjectsRepository>();
           } on Object {
@@ -39,6 +46,7 @@ class ViewerPage extends StatelessWidget {
           }
           await Future.wait([
             events.refresh(),
+            if (commitments != null) commitments.refresh(),
             if (projects != null) projects.refresh(),
             if (reflect != null) reflect.refresh(),
           ]);

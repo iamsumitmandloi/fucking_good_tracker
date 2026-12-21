@@ -30,6 +30,7 @@ Event ev(
   double? amount,
   String? category,
   String? label,
+  String? purpose,
   String source = 'chat',
   bool approx = false,
 }) => Event(
@@ -42,6 +43,7 @@ Event ev(
   amountInr: amount,
   category: category,
   label: label,
+  purpose: purpose,
   source: source,
   approx: approx,
 );
@@ -556,5 +558,170 @@ void main() {
         expect(thu.untimed, contains('Afternoon nap'));
       },
     );
+
+    group('office-day detection & commute KPI', () {
+      final decWeek = daysEnding('2026-12-21');
+
+      test(
+        'Rapido-only day with time+end_time -> office day, minutes counted',
+        () {
+          final es = [
+            ev(
+              'r1',
+              '2026-12-15',
+              EventType.commute,
+              time: '09:15',
+              end: '09:50',
+              label: 'rapido_bike',
+            ),
+            ev(
+              'r2',
+              '2026-12-15',
+              EventType.commute,
+              time: '19:00',
+              end: '19:45',
+              label: 'rapido_bike',
+            ),
+            ev('c1', '2026-12-15', EventType.cigarette, qty: 4),
+          ];
+          expect(isOfficeDay(es), isTrue);
+          final w = weekMetrics(es, daysEnding('2026-12-15'));
+          expect(w.officeDays.last, isTrue);
+          expect(w.commute.last, 80);
+          expect(w.commuteAvg, 80);
+          expect(w.office.avg, 4);
+          expect(w.office.days, 1);
+
+          final d = dayView(es, '2026-12-15');
+          expect(d.kpis[3].label, 'Commute');
+          expect(d.kpis[3].value, '1h 20m');
+        },
+      );
+
+      test('Rapido-only day without end_time + transport spend purpose office -> office day, em-dash commute, counted in office cigs', () {
+        final es = [
+          ev(
+            'r-open',
+            '2026-12-21',
+            EventType.commute,
+            time: '09:30',
+            label: 'rapido_bike',
+          ),
+          ev(
+            's-office',
+            '2026-12-21',
+            EventType.spend,
+            amount: 140,
+            category: 'transport.ride',
+            purpose: 'office',
+          ),
+          ev('c-office', '2026-12-21', EventType.cigarette, qty: 6),
+          // Separate day with timed bus leg so commuteAvg stays computed only over timed office days.
+          ev('b1', '2026-12-18', EventType.busBoard, time: '09:00'),
+          ev('a1', '2026-12-18', EventType.busArrive, time: '10:00'),
+          ev('c-bus', '2026-12-18', EventType.cigarette, qty: 4),
+          // Purpose-office spend alone (no commute event at all) also marks office day.
+          ev(
+            's-only',
+            '2026-12-19',
+            EventType.spend,
+            amount: 95,
+            category: 'transport.public',
+            purpose: 'office',
+          ),
+          ev('c-spend', '2026-12-19', EventType.cigarette, qty: 5),
+        ];
+        expect(
+          isOfficeDay([
+            ev(
+              's-only',
+              '2026-12-19',
+              EventType.spend,
+              amount: 95,
+              category: 'transport.public',
+              purpose: 'office',
+            ),
+          ]),
+          isTrue,
+        );
+
+        final w = weekMetrics(es, decWeek);
+        expect(w.officeDays, [false, false, false, true, true, false, true]);
+        expect(w.commute, [null, null, null, 60, null, null, null]);
+        expect(w.commuteAvg, 60);
+        expect(w.office.days, 3);
+        expect(w.office.avg, closeTo(5.0, 1e-9));
+        expect(w.off.days, 0);
+
+        final d = dayView(es, '2026-12-21');
+        expect(d.kpis[3].label, 'Commute');
+        expect(d.kpis[3].value, '—');
+        expect(d.kpis[3].delta, 'office day, times not logged');
+      });
+
+      test('day with only a transport spend purpose "other" -> off day', () {
+        final es = [
+          ev(
+            's-other',
+            '2026-12-20',
+            EventType.spend,
+            amount: 120,
+            category: 'transport.ride',
+            purpose: 'other',
+          ),
+          ev('c-off', '2026-12-20', EventType.cigarette, qty: 3),
+        ];
+        expect(isOfficeDay(es), isFalse);
+        final w = weekMetrics(es, decWeek);
+        final sunIdx = decWeek.indexOf('2026-12-20');
+        expect(w.officeDays[sunIdx], isFalse);
+        expect(w.commute[sunIdx], isNull);
+        expect(w.off.days, 1);
+        expect(w.off.avg, 3);
+        expect(w.office.days, 0);
+
+        final d = dayView(es, '2026-12-20');
+        expect(d.kpis[3].label, 'Commute');
+        expect(d.kpis[3].value, 'Off day');
+        expect(d.kpis[3].delta, 'no commute logged');
+      });
+
+      test(
+        'bus day unchanged: paired bus legs count as office day + minutes',
+        () {
+          final es = [
+            ev('b1', '2026-12-16', EventType.busBoard, time: '09:20'),
+            ev('a1', '2026-12-16', EventType.busArrive, time: '10:40'),
+            ev('b2', '2026-12-16', EventType.busBoard, time: '19:10'),
+            ev('a2', '2026-12-16', EventType.busArrive, time: '20:40'),
+            ev('c1', '2026-12-16', EventType.cigarette, qty: 7),
+          ];
+          expect(isOfficeDay(es), isTrue);
+          final w = weekMetrics(es, decWeek);
+          final idx = decWeek.indexOf('2026-12-16');
+          expect(w.officeDays[idx], isTrue);
+          expect(w.commute[idx], 170);
+          expect(w.commuteAvg, 170);
+          expect(w.office.avg, 7);
+          expect(dayView(es, '2026-12-16').kpis[3].value, '2h 50m');
+        },
+      );
+
+      test('untimed bus_board is still ignored for minutes (no crash)', () {
+        final es = [
+          ev('b-untimed', '2026-12-17', EventType.busBoard),
+          ev('c1', '2026-12-17', EventType.cigarette, qty: 2),
+        ];
+        expect(legsOn(es), isEmpty);
+        expect(isOfficeDay(es), isFalse);
+        final w = weekMetrics(es, decWeek);
+        final idx = decWeek.indexOf('2026-12-17');
+        expect(w.commute[idx], isNull);
+        expect(w.officeDays[idx], isFalse);
+        final d = dayView(es, '2026-12-17');
+        expect(d.kpis[3].value, 'Off day');
+        expect(d.kpis[3].delta, 'no commute logged');
+      });
+    });
   });
 }

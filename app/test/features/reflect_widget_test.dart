@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:starting_again/core/clock.dart';
+import 'package:starting_again/domain/commitment.dart';
+import 'package:starting_again/domain/event.dart';
+import 'package:starting_again/domain/event_type.dart';
 import 'package:starting_again/domain/journal.dart';
 import 'package:starting_again/domain/profile_fact.dart';
 import 'package:starting_again/domain/review.dart';
@@ -181,7 +184,7 @@ void main() {
       await h.settle(tester);
 
       expect(find.text('ONE THING FOR TODAY'), findsOneWidget);
-      expect(find.text('Close laptop by 22:30 sharp.'), findsOneWidget);
+      expect(find.text('Close laptop by 22:30 sharp.'), findsWidgets);
       expect(find.text('Kept scope tight all afternoon.'), findsOneWidget);
 
       // Verify review body & section prose use normal weight (not bold) while headers stay bold
@@ -208,7 +211,8 @@ void main() {
       expect(find.text('YOUR WORDS'), findsOneWidget);
       expect(find.text('PLAN FOR TOMORROW'), findsOneWidget);
       expect(find.text('THINGS YOU MENTIONED'), findsOneWidget);
-      expect(find.text('Edit (later)'), findsOneWidget);
+      expect(find.text('Edit (later)'), findsNothing);
+      expect(find.text('Open 17 Nov in Day'), findsOneWidget);
 
       await tester.ensureVisible(
         find.byKey(const Key('yap-transcript-toggle')),
@@ -336,6 +340,10 @@ void main() {
       await h.settle(tester);
 
       // Tap "Not sure" on first guess.
+      await tester.ensureVisible(
+        find.byKey(const Key('guess-unsure-f-guess-1')),
+      );
+      await h.settle(tester);
       await tester.tap(find.byKey(const Key('guess-unsure-f-guess-1')));
       await h.settle(tester);
       expect(
@@ -344,6 +352,8 @@ void main() {
       );
 
       // Confirm first guess ("Yes").
+      await tester.ensureVisible(find.byKey(const Key('guess-yes-f-guess-1')));
+      await h.settle(tester);
       await tester.tap(find.byKey(const Key('guess-yes-f-guess-1')));
       await h.settle(tester);
       expect(find.text('Guesses · 1'), findsOneWidget);
@@ -377,8 +387,10 @@ void main() {
       await h.settle(tester);
       expect(find.text('Always eat by 9pm now.'), findsOneWidget);
 
-      // Edit existing goal fact.
-      await tester.ensureVisible(find.byKey(const Key('fact-edit-f-goal')));
+      // Edit existing goal fact via overflow menu.
+      await tester.ensureVisible(find.byKey(const Key('fact-menu-f-goal')));
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('fact-menu-f-goal')));
       await h.settle(tester);
       await tester.tap(find.byKey(const Key('fact-edit-f-goal')));
       await h.settle(tester);
@@ -393,8 +405,10 @@ void main() {
           .hideCurrentSnackBar();
       await h.settle(tester);
 
-      // Delete a confirmed fact cleanly.
-      await tester.ensureVisible(find.byKey(const Key('fact-delete-f-goal')));
+      // Delete a confirmed fact cleanly via overflow menu.
+      await tester.ensureVisible(find.byKey(const Key('fact-menu-f-goal')));
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('fact-menu-f-goal')));
       await h.settle(tester);
       await tester.tap(find.byKey(const Key('fact-delete-f-goal')));
       await h.settle(tester);
@@ -482,6 +496,8 @@ void main() {
         sampleJournal,
       ]);
       await h.settle(tester);
+      await tester.ensureVisible(find.byKey(const Key('yap-row-j1')));
+      await h.settle(tester);
       await tester.tap(find.byKey(const Key('yap-row-j1')));
       await h.settle(tester);
       expect(find.text('Mood 7 / 9'), findsOneWidget);
@@ -490,6 +506,8 @@ void main() {
 
       // Switch to Desktop width to verify Me split pane (Confirmed + Guesses + History) + Retire + Export all
       tester.view.physicalSize = const Size(1280, 900);
+      await h.settle(tester);
+      await tester.ensureVisible(find.byKey(const Key('reflect-tab-me')));
       await h.settle(tester);
       await tester.tap(find.byKey(const Key('reflect-tab-me')));
       await h.settle(tester);
@@ -507,7 +525,11 @@ void main() {
       final exported = jsonDecode(copiedClipboard!) as Map<String, dynamic>;
       expect((exported['facts'] as List).length, factsSeed.length);
 
-      // Retire confirmed fact into History with reason
+      // Retire confirmed fact into History with reason via overflow menu
+      await tester.ensureVisible(find.byKey(const Key('fact-menu-f-goal')));
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('fact-menu-f-goal')));
+      await h.settle(tester);
       await tester.tap(find.byKey(const Key('fact-retire-f-goal')));
       await h.settle(tester);
       await tester.enterText(
@@ -521,6 +543,256 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Target met this month'), findsOneWidget);
+
+      await h.dispose(tester);
+    },
+  );
+
+  testWidgets(
+    'Reflect renders PulseStrip, Commitments, Review scorecard & DailyBars, Yaps Mood & Rhythm, next-day proof, drill-down & numbered Principles',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final secondJournal = JournalEntry(
+        id: 'j2',
+        date: '2026-11-16',
+        input: JournalInputKind.text,
+        app: 'codex',
+        summary: 'Calm night focused on reading and earlier lights-out.',
+        mood: 5,
+        topics: const ['sleep'],
+        createdAt: DateTime.utc(2026, 11, 16, 17, 30),
+      );
+
+      final weeklyWithLinks = Review(
+        id: 'weekly_2026-11-11_2026-11-17',
+        level: ReviewLevel.weekly,
+        periodStart: '2026-11-11',
+        periodEnd: '2026-11-17',
+        writtenBy: 'mcp',
+        writtenAt: DateTime.utc(2026, 11, 17, 17, 45),
+        hasJournal: true,
+        body: 'Better evenings once phones stayed in the hallway.',
+        sections: const [
+          ReviewSection(
+            label: 'Previous change done?',
+            text: 'Done: hit earlier cutoff on 5 of 7 nights.',
+          ),
+        ],
+        oneThing: 'Protect the 22:30 shutdown ritual.',
+        inputs: const ReviewInputs(
+          eventCount: 28,
+          journalIds: ['j1', 'j2'],
+          lowerReviewIds: ['daily_2026-11-17_2026-11-17'],
+        ),
+      );
+
+      const events = [
+        Event(
+          id: 's1',
+          date: '2026-11-16',
+          type: EventType.sleep,
+          time: '23:30',
+          endTime: '07:00',
+        ),
+        Event(id: 'c1', date: '2026-11-16', type: EventType.cigarette, qty: 4),
+        Event(
+          id: 's2',
+          date: '2026-11-17',
+          type: EventType.sleep,
+          time: '23:00',
+          endTime: '06:30',
+        ),
+        Event(id: 'c2', date: '2026-11-17', type: EventType.cigarette, qty: 3),
+        Event(
+          id: 'sp1',
+          date: '2026-11-17',
+          type: EventType.spend,
+          amountInr: 420,
+          category: 'food',
+        ),
+        // Next-day proof events on 2026-11-18 after j1 (2026-11-17)
+        Event(
+          id: 's3',
+          date: '2026-11-18',
+          type: EventType.sleep,
+          time: '23:15',
+          endTime: '07:15',
+        ),
+        Event(id: 'c3', date: '2026-11-18', type: EventType.cigarette, qty: 2),
+        Event(id: 'st1', date: '2026-11-18', type: EventType.study, qty: 45),
+      ];
+
+      final extendedFacts = [
+        ...factsSeed,
+        const ProfileFact(
+          id: 'f-new',
+          section: ProfileFactSection.patterns,
+          text: 'Takes a 20m walk right after lunch.',
+          kind: ProfileFactKind.stated,
+          status: ProfileFactStatus.confirmed,
+          source: FactSource(type: 'chat', date: '2026-11-18'),
+        ),
+        const ProfileFact(
+          id: 'f-old-sup',
+          section: ProfileFactSection.patterns,
+          text: 'Scrolled feeds after lunch.',
+          kind: ProfileFactKind.inferred,
+          status: ProfileFactStatus.retired,
+          supersededBy: 'f-new',
+          source: FactSource(type: 'review', date: '2026-11-10'),
+        ),
+      ];
+
+      final h = TestAppHarness.create(
+        clock: FixedClock.ist(2026, 11, 18, 23),
+        events: events,
+        reviews: [weeklyWithLinks, dailyReview],
+        journals: [sampleJournal, secondJournal],
+        profileFacts: extendedFacts,
+        profileSummary: const ProfileSummary(
+          text: 'Tightening evening shutdown routines.',
+          factCount: 2,
+        ),
+        principles: const [
+          Principle(
+            id: 'pr1',
+            text: 'Protect the first 90 minutes of the morning.',
+            source: FactSource(type: 'yap', id: 'j1', date: '2026-11-17'),
+          ),
+          Principle(
+            id: 'pr2',
+            text: 'Never smoke after midnight.',
+            source: FactSource(type: 'chat', date: '2026-11-18'),
+          ),
+        ],
+        commitments: [
+          Commitment(
+            id: 'com1',
+            text: 'No screens after 22:30',
+            status: CommitmentStatus.active,
+            weekStart: '2026-11-16',
+            createdAt: DateTime.utc(2026, 11, 16, 10, 0),
+          ),
+        ],
+      );
+
+      await h.pump(tester, '/reflect');
+
+      // PulseStrip + ActiveCommitmentsStrip visible at top.
+      expect(find.byKey(const Key('reflect-commitments-card')), findsOneWidget);
+      expect(find.text('No screens after 22:30'), findsOneWidget);
+      expect(find.byKey(const Key('pulse-guesses')), findsOneWidget);
+      expect(find.byKey(const Key('pulse-mentions')), findsOneWidget);
+
+      // Weekly detail shows Scorecard + DailyBars + Outcome pill + Lower review chip.
+      await tester.tap(
+        find.byKey(const Key('metric-chip-review-level-weekly')),
+      );
+      await h.settle(tester);
+      expect(find.text('Prior change: done'), findsWidgets);
+      expect(find.text('Smoking avg'), findsOneWidget);
+      expect(find.byKey(const Key('review-period-chart')), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const Key('metric-chip-review-chart-sleep')),
+      );
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('metric-chip-review-chart-sleep')));
+      await h.settle(tester);
+      expect(find.text('Night sleep'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('metric-chip-review-chart-spend')));
+      await h.settle(tester);
+      expect(find.text('Day-to-day spend'), findsOneWidget);
+
+      // Drill down into linked daily review via lowerReviewIds chip.
+      final lowerChip = find.byKey(
+        const Key('open-lower-review-daily_2026-11-17_2026-11-17'),
+      );
+      await tester.ensureVisible(lowerChip);
+      await h.settle(tester);
+      await tester.tap(lowerChip);
+      await h.settle(tester);
+      expect(find.text('ONE THING FOR TODAY'), findsOneWidget);
+      expect(find.text('Close laptop by 22:30 sharp.'), findsWidgets);
+
+      // Tap Pulse mentions -> jumps to Yaps filtered to pending mention.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('pulse-mentions')),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('pulse-mentions')));
+      await h.settle(tester);
+      expect(find.byKey(const Key('yap-mood-rhythm-card')), findsOneWidget);
+      expect(find.byKey(const Key('yap-row-j1')), findsOneWidget);
+      expect(find.byKey(const Key('yap-row-j2')), findsNothing);
+      await tester.scrollUntilVisible(
+        find.textContaining('7.5 h sleep'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.textContaining('7.5 h sleep'), findsOneWidget);
+      expect(find.textContaining('45m study'), findsOneWidget);
+
+      // Filter by topic 'sleep' shows only j2.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('metric-chip-yap-filter-sleep')),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('metric-chip-yap-filter-sleep')));
+      await h.settle(tester);
+      expect(find.byKey(const Key('yap-row-j2')), findsOneWidget);
+      expect(find.byKey(const Key('yap-row-j1')), findsNothing);
+
+      // Check Me -> History replacement + Evidence chips; then test phone pulse-guesses jump.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('pulse-guesses')),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('pulse-guesses')));
+      await h.settle(tester);
+      expect(
+        find.text('Replaced by: Takes a 20m walk right after lunch.'),
+        findsOneWidget,
+      );
+      expect(find.text('15 Nov'), findsOneWidget);
+      expect(find.text('17 Nov'), findsWidgets);
+
+      // Switch to Principles -> 2-column numbered cards ('01', '02').
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('reflect-tab-principles')),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('reflect-tab-principles')));
+      await h.settle(tester);
+      expect(find.text('01'), findsOneWidget);
+      expect(find.text('02'), findsOneWidget);
+      expect(
+        find.text('Protect the first 90 minutes of the morning.'),
+        findsOneWidget,
+      );
+
+      // Phone width: tapping pulse-guesses jumps straight to Guesses mobile subtab.
+      tester.view.physicalSize = const Size(390, 844);
+      await h.settle(tester);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('pulse-guesses')),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await h.settle(tester);
+      await tester.tap(find.byKey(const Key('pulse-guesses')));
+      await h.settle(tester);
+      expect(find.byKey(const Key('guess-yes-f-guess-1')), findsOneWidget);
 
       await h.dispose(tester);
     },

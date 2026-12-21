@@ -177,8 +177,11 @@ DayView dayView(List<Event> events, String date) {
     }(),
     () {
       final avg = w.commuteAvg;
+      if (!w.officeDays[i]) {
+        return const Kpi('Commute', 'Off day', 'no commute logged');
+      }
       if (commute == null) {
-        return const Kpi('Commute', 'Off day', 'no trips logged');
+        return const Kpi('Commute', dash, 'office day, times not logged');
       }
       final diff = avg == null ? 0.0 : commute - avg;
       return Kpi(
@@ -330,7 +333,13 @@ DayView dayView(List<Event> events, String date) {
     } else if (m == null) {
       if (e.type != EventType.note) untimed.add(name);
     } else {
-      entries.add(DayEntry(m, EntryKind.other, name));
+      entries.add(
+        DayEntry(
+          m,
+          e.type == EventType.commute ? EntryKind.bus : EntryKind.other,
+          name,
+        ),
+      );
     }
   }
 

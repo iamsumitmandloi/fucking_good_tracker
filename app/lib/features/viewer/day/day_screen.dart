@@ -10,6 +10,7 @@ import '../../../core/formatters.dart';
 import '../../../domain/journal.dart';
 import '../../../domain/review.dart';
 import '../../../domain/viewer/day_view.dart';
+import '../../../domain/viewer/reflect_analytics.dart';
 import '../reflect/reflect_format.dart';
 import '../viewer_cubit.dart';
 import '../widgets/day_ribbon.dart';
@@ -491,6 +492,7 @@ class _DayReviewCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final time = writtenClockIst(review.writtenAt ?? review.createdAt);
+    final outcome = parseReviewOutcome(review);
     final preview = review.oneThing.trim().isNotEmpty
         ? review.oneThing.trim()
         : (review.sections.isNotEmpty
@@ -502,18 +504,20 @@ class _DayReviewCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  'REVIEW OF THIS DAY',
-                  style: context.text.overline.copyWith(
-                    color: c.accent,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.7,
-                  ),
+              Text(
+                'REVIEW OF THIS DAY',
+                style: context.text.overline.copyWith(
+                  color: c.accent,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
                 ),
               ),
+              if (outcome != null) ReflectOutcomePill(outcome: outcome),
               if (time != null)
                 Text('$time IST', style: small(context, dim: true, size: 11)),
             ],
@@ -552,6 +556,7 @@ class _DayYapCard extends StatelessWidget {
     final pendingCount = journal.proposedEvents
         .where((p) => p.status == ProposedEventStatus.pending)
         .length;
+    final hasLens = journal.lens != null && journal.lens!.trim().isNotEmpty;
 
     return VCard(
       key: const Key('day-yap-card'),
@@ -571,6 +576,7 @@ class _DayYapCard extends StatelessWidget {
                   letterSpacing: 0.7,
                 ),
               ),
+              if (hasLens) ReflectPill(journal.lens!.trim()),
               if (journal.mood != null)
                 ReflectPill(
                   'Mood ${journal.mood}/9',

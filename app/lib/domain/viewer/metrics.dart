@@ -62,6 +62,22 @@ List<Leg> legsOn(Iterable<Event> dayEvents) {
   return legs;
 }
 
+/// True when [dayEvents] contain any office-day signal: a paired bus leg or
+/// timed `commute` leg, any `commute` event (even without `endTime`), or a
+/// `transport.*` spend row with `purpose == 'office'`.
+bool isOfficeDay(Iterable<Event> dayEvents) {
+  if (legsOn(dayEvents).isNotEmpty) return true;
+  for (final e in dayEvents) {
+    if (e.type == EventType.commute) return true;
+    if (e.isSpend &&
+        (e.category?.startsWith('transport.') ?? false) &&
+        e.purpose == 'office') {
+      return true;
+    }
+  }
+  return false;
+}
+
 class OneOff extends Equatable {
   const OneOff(this.date, this.amount, this.text, this.category);
   final String date;
@@ -119,6 +135,7 @@ class WeekMetrics extends Equatable {
     required this.bedtime,
     required this.commute,
     required this.legs,
+    required this.officeDays,
     required this.dayToDay,
     required this.oneOffs,
     required this.categories,
@@ -146,9 +163,12 @@ class WeekMetrics extends Equatable {
   final List<Night> nights;
   final BedtimeStats? bedtime;
 
-  /// Total bus minutes per day; null = no legs (an off day).
+  /// Total commute minutes per day; null when no timed legs exist.
   final List<int?> commute;
   final List<List<Leg>> legs;
+
+  /// True on days with an office signal (timed leg, `commute`, or office `transport.*` spend).
+  final List<bool> officeDays;
 
   /// Day-to-day spend per day; null = no spend rows that day.
   final List<double?> dayToDay;
@@ -194,7 +214,8 @@ class WeekMetrics extends Equatable {
           dayToDay[i] != null ||
           weight.values[i] != null ||
           steps[i] != null ||
-          commute[i] != null)
+          commute[i] != null ||
+          officeDays[i])
         i,
   ].length;
 
@@ -211,6 +232,8 @@ class WeekMetrics extends Equatable {
     sleep,
     nights,
     commute,
+    legs,
+    officeDays,
     dayToDay,
     oneOffs,
     categories,
@@ -241,6 +264,7 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
   final timed = <double?>[];
   final commute = <int?>[];
   final legs = <List<Leg>>[];
+  final officeDays = <bool>[];
   final dayToDay = <double?>[];
   final steps = <double?>[];
   final oneOffs = <OneOff>[];
@@ -271,9 +295,11 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
       if (teaTimes.contains(e.minute)) paired += e.count;
     }
 
-    final l = legsOn(on(d));
+    final dayEvents = on(d);
+    final l = legsOn(dayEvents);
     legs.add(l);
     commute.add(l.isEmpty ? null : l.fold<int>(0, (a, x) => a + x.minutes));
+    officeDays.add(isOfficeDay(dayEvents));
 
     final spend = on(d).where((e) => e.isSpend).toList();
     dayToDay.add(
@@ -317,13 +343,13 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
     for (final d in days) weekNights.any((n) => n.wakeDate == d && n.approx),
   ];
 
-  // Office day = at least one bus leg. Averages over days with cigarettes.
+  // Office day = bus/commute leg, any commute event, or office transport spend.
   final officeCigs = <double>[];
   final offCigs = <double>[];
   for (var i = 0; i < days.length; i++) {
     final c = cigs[i];
     if (c == null) continue;
-    (legs[i].isNotEmpty ? officeCigs : offCigs).add(c);
+    (officeDays[i] ? officeCigs : offCigs).add(c);
   }
 
   final categories = [
@@ -343,6 +369,7 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
     bedtime: bedtimeStats(weekNights),
     commute: commute,
     legs: legs,
+    officeDays: officeDays,
     dayToDay: dayToDay,
     oneOffs: oneOffs,
     categories: categories,

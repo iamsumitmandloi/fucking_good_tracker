@@ -70,6 +70,7 @@ class _StartingAgainAppState extends State<StartingAgainApp> {
         RepositoryProvider.value(value: d.clock),
         RepositoryProvider.value(value: d.auth),
         RepositoryProvider.value(value: d.events),
+        RepositoryProvider.value(value: d.commitments),
         RepositoryProvider.value(value: d.projects),
         RepositoryProvider.value(value: d.reflect),
         RepositoryProvider.value(value: d.settings),
@@ -79,6 +80,7 @@ class _StartingAgainAppState extends State<StartingAgainApp> {
         create: (_) => ViewerCubit(
           events: d.events,
           settings: d.settings,
+          commitments: d.commitments,
           projects: d.projects,
           reflect: d.reflect,
           clock: d.clock,

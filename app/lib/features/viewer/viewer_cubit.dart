@@ -6,10 +6,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/clock.dart';
 import '../../core/streams.dart';
+import '../../data/repo/commitments_repository.dart';
 import '../../data/repo/events_repository.dart';
 import '../../data/repo/projects_repository.dart';
 import '../../data/repo/reflect_repository.dart';
 import '../../data/repo/settings_repository.dart';
+import '../../domain/commitment.dart';
 import '../../domain/event.dart';
 import '../../domain/journal.dart';
 import '../../domain/profile_fact.dart';
@@ -24,6 +26,7 @@ class ViewerState extends Equatable {
   const ViewerState({
     this.loaded = false,
     this.events = const [],
+    this.commitments = const [],
     this.projects = const [],
     this.journals = const [],
     this.reviews = const [],
@@ -47,6 +50,9 @@ class ViewerState extends Equatable {
 
   /// [viewerEvents] of everything loaded, oldest first.
   final List<Event> events;
+
+  /// Standing habit/focus commitments from `users/{uid}/commitments`.
+  final List<Commitment> commitments;
 
   /// Live project records from `users/{uid}/projects`, sorted active-first.
   final List<Project> projects;
@@ -100,6 +106,7 @@ class ViewerState extends Equatable {
   ViewerState copyWith({
     bool? loaded,
     List<Event>? events,
+    List<Commitment>? commitments,
     List<Project>? projects,
     List<JournalEntry>? journals,
     List<Review>? reviews,
@@ -124,6 +131,7 @@ class ViewerState extends Equatable {
   }) => ViewerState(
     loaded: loaded ?? this.loaded,
     events: events ?? this.events,
+    commitments: commitments ?? this.commitments,
     projects: projects ?? this.projects,
     journals: journals ?? this.journals,
     reviews: reviews ?? this.reviews,
@@ -151,6 +159,7 @@ class ViewerState extends Equatable {
   List<Object?> get props => [
     loaded,
     events,
+    commitments,
     projects,
     journals,
     reviews,
@@ -175,6 +184,7 @@ class ViewerCubit extends Cubit<ViewerState> {
   ViewerCubit({
     required EventsRepository events,
     required SettingsRepository settings,
+    CommitmentsRepository? commitments,
     ProjectsRepository? projects,
     ReflectRepository? reflect,
     required this.clock,
@@ -190,6 +200,7 @@ class ViewerCubit extends Cubit<ViewerState> {
           reflect?.watchProfileFacts() ?? Stream.value(const <ProfileFact>[]),
           reflect?.watchPrinciples() ?? Stream.value(const <Principle>[]),
           reflect?.watchProfileSummary() ?? Stream<ProfileSummary?>.value(null),
+          commitments?.watchAll() ?? Stream.value(const <Commitment>[]),
         ]).listen((v) {
           final all = viewerEvents(v[0]! as List<Event>);
           final projectList = List<Project>.from(v[3]! as List<Project>)
@@ -205,12 +216,16 @@ class ViewerCubit extends Cubit<ViewerState> {
             v[7]! as List<Principle>,
           );
           final summary = v[8] as ProfileSummary?;
+          final commitmentList = List<Commitment>.unmodifiable(
+            v[9]! as List<Commitment>,
+          );
           final today = clock.todayIst();
           final dates = {for (final e in all) e.date}.toList()..sort();
           final firstDate = dates.isEmpty ? null : dates.first;
           final next = ViewerState(
             loaded: true,
             events: all,
+            commitments: commitmentList,
             projects: projectList,
             journals: journals,
             reviews: reviews,

@@ -193,7 +193,7 @@ List<InsightCard> insightCards(WeekMetrics m) {
     if (s == null || c == null) continue;
     if (s >= 7) {
       longCigs.add(c);
-      longOffice.add(m.legs[i].isNotEmpty);
+      longOffice.add(m.officeDays[i]);
     } else {
       shortCigs.add(c);
     }

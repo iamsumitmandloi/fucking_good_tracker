@@ -688,5 +688,59 @@ void main() {
         expect(n.moodAvg, 7);
       },
     );
+
+    test('smokingPatterns treats Rapido-only and office transport spend days as office days', () {
+      final events = [
+        // Office day via bus
+        _ev('b1', '2026-12-14', EventType.busBoard, time: '09:00'),
+        _ev('b2', '2026-12-14', EventType.busArrive, time: '09:40'),
+        _ev('c1', '2026-12-14', EventType.cigarette, qty: 4),
+        // Office day via Rapido commute event (Mon 15 Dec 2026)
+        _ev(
+          'r1',
+          '2026-12-15',
+          EventType.commute,
+          time: '09:10',
+          end: '09:45',
+          label: 'Rapido to office',
+        ),
+        _ev('c2', '2026-12-15', EventType.cigarette, qty: 6),
+        // Office day via transport.* spend with purpose=office (Mon 21 Dec 2026)
+        _ev(
+          's1',
+          '2026-12-21',
+          EventType.spend,
+          time: '09:15',
+          amount: 180,
+          category: 'transport.rapido',
+          purpose: 'office',
+        ),
+        _ev('c3', '2026-12-21', EventType.cigarette, qty: 5),
+        // Off day with personal transport spend purpose=other
+        _ev(
+          's2',
+          '2026-12-20',
+          EventType.spend,
+          time: '14:00',
+          amount: 210,
+          category: 'transport.cab',
+          purpose: 'other',
+        ),
+        _ev('c4', '2026-12-20', EventType.cigarette, qty: 2),
+      ];
+
+      final pat = smokingPatterns(events, [
+        '2026-12-14',
+        '2026-12-15',
+        '2026-12-20',
+        '2026-12-21',
+      ]);
+      final row = pat.firstWhere((r) => r.title == 'Office vs off day');
+      // Office mean = (4 + 6 + 5) / 3 = 5.0; off day = 2.0
+      expect(row.avgA, closeTo(5.0, 1e-9));
+      expect(row.avgB, closeTo(2.0, 1e-9));
+      expect(row.countA, 3);
+      expect(row.countB, 1);
+    });
   });
 }
