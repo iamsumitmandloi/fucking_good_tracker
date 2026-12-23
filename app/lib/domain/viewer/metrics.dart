@@ -13,17 +13,43 @@ List<String> daysEnding(String last, {int n = 7}) => [
   for (var i = n - 1; i >= 0; i--) addDays(last, -i),
 ];
 
-/// One commute leg: board → arrive, minutes after midnight.
-/// [mode] is null for a bus leg, else the `commute` event's label (e.g. Rapido car).
-class Leg extends Equatable {
-  const Leg(this.board, this.arrive, {this.mode});
-  final int board;
-  final int arrive;
-  final String? mode;
-  int get minutes => (arrive - board) % 1440;
+const tripGapMinutes = 120;
+const _commuteTypes = [
+  EventType.depart,
+  EventType.busBoard,
+  EventType.busArrive,
+  EventType.commute,
+  EventType.reach,
+];
 
-  /// "Bus", "Rapido car", ...
+/// Minutes relative to the departure date, including any midnight rollover.
+class Leg extends Equatable {
+  const Leg(
+    this.board,
+    this.arrive, {
+    this.mode,
+    this.type = EventType.busBoard,
+    this.place,
+  });
+  final int board;
+  final int? arrive;
+  final String? mode;
+  final EventType type;
+  final String? place;
+
+  bool get isPoint =>
+      type == EventType.depart ||
+      type == EventType.reach ||
+      type == EventType.busArrive;
+  bool get open => arrive == null;
+  bool get leavesTripOpen => open || type == EventType.depart;
+  int get knownEnd => arrive ?? board;
+  int? get minutes => open ? null : knownEnd - board;
+
   String get name {
+    if (type == EventType.depart) return 'Left ${place ?? ''}'.trim();
+    if (type == EventType.reach) return 'Reached ${place ?? ''}'.trim();
+    if (type == EventType.busArrive) return 'Bus arrived';
     final m = mode?.trim();
     if (m == null || m.isEmpty) return 'Bus';
     final t = m.replaceAll('_', ' ');
@@ -31,51 +57,186 @@ class Leg extends Equatable {
   }
 
   @override
-  List<Object?> get props => [board, arrive, mode];
+  List<Object?> get props => [board, arrive, mode, type, place];
 }
 
-/// `bus_board`/`bus_arrive` paired in time order. An arrive with no board
-/// before it, or a board never followed by an arrive, makes no leg.
-List<Leg> legsOn(Iterable<Event> dayEvents) {
-  final bus = [
-    for (final e in dayEvents)
-      if (e.isBus && e.timed) e,
-  ]..sort((a, b) => a.minute!.compareTo(b.minute!));
+class Trip extends Equatable {
+  const Trip({
+    required this.start,
+    required this.end,
+    required this.open,
+    required this.legs,
+    this.direction,
+  });
+  final int start;
+  final int end;
+  final bool open;
+  final List<Leg> legs;
+  final String? direction;
+
+  int get minutes => end - start;
+  int get waitMinutes =>
+      minutes -
+      legs
+          .where((l) => !l.open && !l.isPoint)
+          .fold<int>(0, (sum, l) => sum + l.minutes!);
+
+  @override
+  List<Object?> get props => [start, end, open, legs, direction];
+}
+
+// At a transfer, process a bus arrival before a ride starting that minute.
+List<Event> _timedRows(Iterable<Event> events) =>
+    [
+      for (final e in events)
+        if (_commuteTypes.contains(e.type) && e.timed) e,
+    ]..sort((a, b) {
+      final byTime = a.minute!.compareTo(b.minute!);
+      return byTime != 0
+          ? byTime
+          : _commuteTypes
+                .indexOf(a.type)
+                .compareTo(_commuteTypes.indexOf(b.type));
+    });
+
+List<Leg> legsOn(Iterable<Event> dayEvents) =>
+    _legs(_timedRows(dayEvents), const []);
+
+List<Leg> _legs(List<Event> today, List<Event> overnight) {
   final legs = <Leg>[];
-  int? board;
-  for (final e in bus) {
-    if (e.type == EventType.busBoard) {
-      board = e.minute;
-    } else if (board != null) {
-      legs.add(Leg(board, e.minute!));
-      board = null;
+  int? pendingBus;
+  void add(Event e, int offset) {
+    final start = e.minute! + offset;
+    switch (e.type) {
+      case EventType.busBoard:
+        pendingBus = legs.length;
+        legs.add(Leg(start, null));
+      case EventType.busArrive:
+        final index = pendingBus;
+        if (index == null) {
+          legs.add(Leg(start, start, type: e.type));
+        } else {
+          legs[index] = Leg(legs[index].board, start);
+          pendingBus = null;
+        }
+      case EventType.commute:
+        final end = minutesOf(e.endTime);
+        legs.add(
+          Leg(
+            start,
+            end == null ? null : start + (end - e.minute!) % 1440,
+            mode: e.label ?? 'commute',
+            type: e.type,
+          ),
+        );
+      case EventType.depart:
+      case EventType.reach:
+        pendingBus = null;
+        legs.add(Leg(start, start, type: e.type, place: e.label?.trim()));
+      default:
+        break;
     }
   }
-  // Rides (`commute` events) with a pickup and a drop time are legs too.
-  for (final e in dayEvents) {
-    final end = minutesOf(e.endTime);
-    if (e.type == EventType.commute && e.minute != null && end != null) {
-      legs.add(Leg(e.minute!, end, mode: e.label ?? 'commute'));
-    }
+
+  for (final e in today) {
+    add(e, 0);
   }
-  legs.sort((a, b) => a.board.compareTo(b.board));
+  for (final e in overnight) {
+    add(e, 1440);
+  }
   return legs;
 }
 
-/// True when [dayEvents] contain any office-day signal: a paired bus leg or
-/// timed `commute` leg, any `commute` event (even without `endTime`), or a
-/// `transport.*` spend row with `purpose == 'office'`.
-bool isOfficeDay(Iterable<Event> dayEvents) {
-  if (legsOn(dayEvents).isNotEmpty) return true;
-  for (final e in dayEvents) {
-    if (e.type == EventType.commute) return true;
-    if (e.isSpend &&
-        (e.category?.startsWith('transport.') ?? false) &&
-        e.purpose == 'office') {
-      return true;
+List<Trip> _groupTrips(List<Leg> legs) {
+  final groups = <List<Leg>>[];
+  for (final leg in legs) {
+    final prev = groups.lastOrNull?.last;
+    if (prev == null ||
+        leg.type == EventType.depart ||
+        prev.type == EventType.reach ||
+        (leg.board < 1440 && leg.board - prev.knownEnd > tripGapMinutes)) {
+      groups.add([]);
     }
+    groups.last.add(leg);
   }
-  return false;
+  return groups.map((group) {
+    final last = group.last;
+    final destination = last.type == EventType.reach
+        ? last.place?.toLowerCase()
+        : null;
+    return Trip(
+      start: group.first.board,
+      end: last.knownEnd,
+      open: last.leavesTripOpen,
+      legs: group,
+      direction: switch (destination) {
+        'office' => 'office',
+        'home' || 'flat' => 'home',
+        _ => null,
+      },
+    );
+  }).toList();
+}
+
+// Only the first pre-04:00 continuation can belong to the previous date.
+(List<Trip>, int) _tripDay(List<Event> today, List<Event> next) {
+  final legs = _legs(today, const []);
+  if (legs.isEmpty || !legs.last.leavesTripOpen) {
+    return (_groupTrips(legs), 0);
+  }
+  final carry = <Event>[];
+  for (final e in next) {
+    if (e.minute! >= 240 || e.type == EventType.depart) break;
+    carry.add(e);
+    if (e.type == EventType.reach) break;
+  }
+  return (
+    _groupTrips(carry.isEmpty ? legs : _legs(today, carry)),
+    carry.length,
+  );
+}
+
+List<Trip> tripsOn(
+  Iterable<Event> dayEvents, {
+  Iterable<Event> nextDayEvents = const [],
+}) => _tripDay(_timedRows(dayEvents), _timedRows(nextDayEvents)).$1;
+
+/// Resolve ownership before slicing the window, including its first morning.
+Map<String, List<Trip>> _tripsByDate(Map<String, List<Event>> idx) {
+  final timed = {for (final d in idx.keys) d: _timedRows(idx[d]!)};
+  final result = <String, List<Trip>>{};
+  for (final d in timed.keys.toList()..sort()) {
+    if (timed[d]!.isEmpty) continue;
+    final next = timed[addDays(d, 1)] ?? const <Event>[];
+    final (trips, used) = _tripDay(timed[d]!, next);
+    result[d] = trips;
+    if (used > 0) next.removeRange(0, used);
+  }
+  return result;
+}
+
+bool isOfficeDay(Iterable<Event> dayEvents) =>
+    _officeSignal(dayEvents, legsOn(dayEvents));
+
+bool _officeSignal(Iterable<Event> events, Iterable<Leg> legs) {
+  if (legs.any(
+    (l) =>
+        l.type == EventType.busBoard ||
+        l.type == EventType.commute ||
+        l.place?.toLowerCase() == 'office',
+  )) {
+    return true;
+  }
+  return events.any(
+    (e) =>
+        (!e.timed &&
+            (e.type == EventType.commute ||
+                ((e.type == EventType.depart || e.type == EventType.reach) &&
+                    e.label?.trim().toLowerCase() == 'office'))) ||
+        (e.isSpend &&
+            (e.category?.startsWith('transport.') ?? false) &&
+            e.purpose == 'office'),
+  );
 }
 
 class OneOff extends Equatable {
@@ -134,6 +295,8 @@ class WeekMetrics extends Equatable {
     required this.nights,
     required this.bedtime,
     required this.commute,
+    required this.trips,
+    required this.commutePartial,
     required this.legs,
     required this.officeDays,
     required this.dayToDay,
@@ -163,11 +326,14 @@ class WeekMetrics extends Equatable {
   final List<Night> nights;
   final BedtimeStats? bedtime;
 
-  /// Total commute minutes per day; null when no timed legs exist.
+  final List<List<Trip>> trips;
+  final List<bool> commutePartial;
+
+  /// Known door-to-door minutes, null without a measurable interval.
   final List<int?> commute;
   final List<List<Leg>> legs;
 
-  /// True on days with an office signal (timed leg, `commute`, or office `transport.*` spend).
+  /// Office signals include boarding a bus, rides, office markers and office fares.
   final List<bool> officeDays;
 
   /// Day-to-day spend per day; null = no spend rows that day.
@@ -201,7 +367,10 @@ class WeekMetrics extends Equatable {
   double? get sleepAvg => meanOf(sleep);
   int get longNights => sleep.whereType<double>().where((h) => h >= 7).length;
   int get sleepDays => sleep.whereType<double>().length;
-  double? get commuteAvg => meanOf(commute);
+  double? get commuteAvg => meanOf([
+    for (var i = 0; i < days.length; i++)
+      if (officeDays[i]) commute[i],
+  ]);
   double? get dayToDayTotal => _sum(dayToDay);
   double? get burnAvg => meanOf(dayToDay);
   double? get oneOffTotal =>
@@ -232,6 +401,8 @@ class WeekMetrics extends Equatable {
     sleep,
     nights,
     commute,
+    trips,
+    commutePartial,
     legs,
     officeDays,
     dayToDay,
@@ -263,6 +434,9 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
   final cigs = <double?>[];
   final timed = <double?>[];
   final commute = <int?>[];
+  final tripsByDay = _tripsByDate(idx);
+  final trips = <List<Trip>>[];
+  final commutePartial = <bool>[];
   final legs = <List<Leg>>[];
   final officeDays = <bool>[];
   final dayToDay = <double?>[];
@@ -296,10 +470,15 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
     }
 
     final dayEvents = on(d);
-    final l = legsOn(dayEvents);
+    final t = tripsByDay[d] ?? const <Trip>[];
+    trips.add(t);
+    final l = t.expand((trip) => trip.legs).toList();
     legs.add(l);
-    commute.add(l.isEmpty ? null : l.fold<int>(0, (a, x) => a + x.minutes));
-    officeDays.add(isOfficeDay(dayEvents));
+    // A separate outing on an office day also contributes to the total.
+    final total = t.fold<int>(0, (sum, trip) => sum + trip.minutes);
+    commute.add(total == 0 ? null : total);
+    commutePartial.add(t.any((trip) => trip.open));
+    officeDays.add(_officeSignal(dayEvents, l));
 
     final spend = on(d).where((e) => e.isSpend).toList();
     dayToDay.add(
@@ -343,7 +522,6 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
     for (final d in days) weekNights.any((n) => n.wakeDate == d && n.approx),
   ];
 
-  // Office day = bus/commute leg, any commute event, or office transport spend.
   final officeCigs = <double>[];
   final offCigs = <double>[];
   for (var i = 0; i < days.length; i++) {
@@ -368,6 +546,8 @@ WeekMetrics weekMetrics(List<Event> events, List<String> days) {
     nights: weekNights,
     bedtime: bedtimeStats(weekNights),
     commute: commute,
+    trips: trips,
+    commutePartial: commutePartial,
     legs: legs,
     officeDays: officeDays,
     dayToDay: dayToDay,

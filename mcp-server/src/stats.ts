@@ -3,6 +3,7 @@ import type {
   FirestoreEventDoc,
   FirestoreProjectDoc,
 } from './firestore.ts';
+import { commutesByDate } from './commute.ts';
 import { isCommuteSpend, isDeliverySpend, isFlexSpend } from './spend.ts';
 
 export function isDevOrTestId(id: string): boolean {
@@ -60,6 +61,8 @@ export interface BriefSummary {
     /** Days in window on which the cig count was within the budget (default 5). */
     cigDaysWithinBudget: number | null;
     commuteSpendInr: number | null;
+    commuteAvgMin: number | null;
+    commutePartialDays: number;
     deliverySpendInr: number | null;
     cdCount: number | null;
     screenTimeAvgMin: number | null;
@@ -125,6 +128,8 @@ export interface WorkSummaryResult {
 }
 
 export interface DailyRow {
+  commuteMin: number | null;
+  commutePartial: boolean;
   date: string;
   cigarettes: number | null;
   spendInr: number | null;
@@ -200,7 +205,11 @@ function r2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): DailyRow[] {
+export function buildDailyRows(
+  clean: FirestoreEventDoc[],
+  days: string[],
+  commutes = commutesByDate(clean),
+): DailyRow[] {
   const sleepByDay = sleepByWakeDate(clean);
   const byDate = new Map<string, FirestoreEventDoc[]>();
   for (const e of clean) {
@@ -210,6 +219,7 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
   }
   return days.map((date) => {
     const evs = byDate.get(date) ?? [];
+    const commute = commutes.get(date);
     let cigs: number | null = null;
     let spend: number | null = null;
     let oneOff: number | null = null;
@@ -262,6 +272,8 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
     }
     return {
       date,
+      commuteMin: commute?.minutes ?? null,
+      commutePartial: commute?.partial ?? false,
       cigarettes: cigs == null ? null : r1(cigs),
       spendInr: spend == null ? null : r2(spend),
       oneOffInr: oneOff == null ? null : r2(oneOff),
@@ -277,6 +289,9 @@ export function buildDailyRows(clean: FirestoreEventDoc[], days: string[]): Dail
 }
 
 export function formatEventSummary(e: FirestoreEventDoc): string {
+  if (e.type === 'depart' || e.type === 'reach') {
+    return [e.type === 'depart' ? 'Left' : 'Reached', e.label].filter(Boolean).join(' ');
+  }
   if (e.type === 'spend' || e.type === 'transfer') {
     const amt = e.amountInr != null ? `₹${e.amountInr}` : e.type;
     return `${amt}${e.category ? ` (${e.category})` : ''}${e.label ? ` · ${e.label}` : ''}`;
@@ -386,7 +401,9 @@ export function buildBrief(
   }
 
   const stepsVals = Array.from(maxStepsByDay.values());
-  const daily = buildDailyRows(clean, windowDays);
+  const commutes = commutesByDate(clean);
+  const daily = buildDailyRows(clean, windowDays, commutes);
+  const commuteDays = daily.filter(d => d.commuteMin != null && commutes.get(d.date)?.office);
   // Sleep is per wake date (a night logged the day before the window can wake inside it).
   const sleepDays = daily.filter((d) => d.sleepH != null);
   const sleepNights = sleepDays.length;
@@ -447,6 +464,10 @@ export function buildBrief(
         cigDays.length > 0
           ? cigDays.filter((d) => (d.cigarettes ?? 0) <= cigBudget).length
           : null,
+      commuteAvgMin: commuteDays.length
+        ? commuteDays.reduce((sum, d) => sum + d.commuteMin!, 0) / commuteDays.length
+        : null,
+      commutePartialDays: daily.filter(d => d.commutePartial).length,
       commuteSpendInr: hasCommuteSpend ? r2(commuteSpend) : null,
       deliverySpendInr: hasDeliverySpend ? r2(deliverySpend) : null,
       cdCount:

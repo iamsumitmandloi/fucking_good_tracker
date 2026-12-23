@@ -13,6 +13,8 @@ enum EventType {
   meal('meal'),
   snack('snack'),
   supplement('supplement'),
+  depart('depart'),
+  reach('reach'),
   busBoard('bus_board'),
   busArrive('bus_arrive'),
   exercise('exercise'),
@@ -31,7 +33,7 @@ enum EventType {
   /// Non-tea/coffee drinks (Yakult, Lahori Jeera, juice).
   drink('drink'),
 
-  /// A trip (label = mode: bus, rapido_bike, rapido_car, auto, uber). Fare is a separate spend row.
+  /// A ride (label = mode: bus, rapido_bike, rapido_car, auto, uber). Fare is a separate spend row.
   commute('commute'),
 
   /// Private daily check-in marker. Never shown with detail.

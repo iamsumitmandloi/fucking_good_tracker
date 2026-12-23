@@ -364,7 +364,12 @@ void main() {
 
     await tester.tapAt(at(Lane.bus, 10 * 60));
     await tester.pump();
-    expect(find.text('Bus 09:20 → 10:40 · 80 min'), findsOneWidget);
+    expect(
+      find.text(
+        'To office 09:20 → 10:40 · 1h 20m door to door (Bus 09:20→10:40)',
+      ),
+      findsOneWidget,
+    );
 
     await tester.tapAt(at(Lane.money, 14 * 60));
     await tester.pump();
@@ -448,6 +453,10 @@ void main() {
   testWidgets('Numbers on screen equal the 7.2 table (live backfill)', (
     tester,
   ) async {
+    // This check uses the desktop rail to switch directly between screens.
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     final rows = (jsonDecode(_fixture.readAsStringSync()) as List)
         .cast<Map<String, dynamic>>();
     final h = TestAppHarness.create(events: parseRows(rows));
@@ -478,20 +487,20 @@ void main() {
       findsWidgets,
     );
 
-    await tester.tap(find.text('Smoking').last);
+    await tester.tap(find.text('Smoking').first);
     await h.settle(tester);
     expect(await see(find.text('50 cigarettes in total')), findsOneWidget);
     expect(await see(find.text('17 of 50 have a time')), findsOneWidget);
 
-    await tester.tap(find.text('Sleep').last);
+    await tester.tap(find.text('Sleep').first);
     await h.settle(tester);
     expect(
       await see(find.textContaining('6.5', findRichText: true)),
       findsWidgets,
     );
-    expect(await see(find.text('2')), findsWidgets);
+    expect(await see(find.text('2 of 7')), findsWidgets);
 
-    await tester.tap(find.text('Money').last);
+    await tester.tap(find.text('Money').first);
     await h.settle(tester);
     expect(await see(find.text('Delivery apps')), findsOneWidget);
     expect(await see(find.text('₹1,821')), findsOneWidget);
@@ -500,7 +509,7 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.text('Day').last);
+    await tester.tap(find.text('Day').first);
     await h.settle(tester);
     expect(await see(find.text('▼ 1.1 vs 7-day avg 7.1')), findsOneWidget);
     expect(await see(find.text('~7.5 h')), findsOneWidget);

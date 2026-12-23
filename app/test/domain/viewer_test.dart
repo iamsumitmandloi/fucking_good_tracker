@@ -229,7 +229,10 @@ void main() {
       );
       expect(smoke[1].detail, '14:00 · 2 cigarettes');
       final bus = d.marks.where((x) => x.lane == Lane.bus).toList();
-      expect(bus.first.detail, 'Bus 09:20 → 10:40 · 80 min');
+      expect(
+        bus.first.detail,
+        'To office 09:20 → 10:40 · 1h 20m door to door (Bus 09:20→10:40)',
+      );
       // Notes appear in the list only (06:00 health note), then the bus.
       expect(d.entries.first.kind, EntryKind.other);
       expect(d.entries.first.minute, 360);
@@ -317,7 +320,7 @@ void main() {
       },
     );
 
-    test('bus legs pair in time order; a lone arrive makes no leg', () {
+    test('bus legs pair in time order; a lone arrival is a point', () {
       final legs = legsOn([
         ev('x', '2026-11-17', EventType.busArrive, time: '08:00'),
         ev('b2', '2026-11-17', EventType.busBoard, time: '20:15'),
@@ -325,7 +328,8 @@ void main() {
         ev('b1', '2026-11-17', EventType.busBoard, time: '09:20'),
         ev('a2', '2026-11-17', EventType.busArrive, time: '21:45'),
       ]);
-      expect([for (final l in legs) l.minutes], [80, 90]);
+      expect(legs.first.isPoint, isTrue);
+      expect([for (final l in legs) l.minutes], [0, 80, 90]);
     });
 
     test('money only on spend rows; bills and one-offs leave the burn', () {
@@ -558,6 +562,115 @@ void main() {
         expect(thu.untimed, contains('Afternoon nap'));
       },
     );
+
+    group('door-to-door commute', () {
+      final cases = jsonDecode(
+        File('../test_data/commute.json').readAsStringSync(),
+      ) as List;
+      for (final c in cases) {
+        final date = c['date'] as String;
+        test('$date → ${c['kpi']}', () {
+          final events = [
+            for (final (i, row)
+                in (c['rows'] as List).cast<Map<String, dynamic>>().indexed)
+              ev(
+                'leg$i',
+                row['date'] as String? ?? date,
+                EventType.fromWire(row['type'] as String?)!,
+                time: row['time'] as String?,
+                end: row['endTime'] as String?,
+                label: row['label'] as String?,
+              ),
+          ];
+          final w = weekMetrics(events, daysEnding(date));
+          final trips = w.trips.last;
+          expect(trips.map((t) => t.minutes), c['durations']);
+          expect(trips.map((t) => t.waitMinutes), c['wait']);
+          expect(w.commute.last, c['minutes']);
+          expect(w.commuteAvg, c['minutes']);
+          expect(w.commutePartial.last, c['partial']);
+          expect(trips.last.open, c['partial']);
+          final view = dayView(events, date);
+          expect(view.kpis[3].value, c['kpi']);
+          final marks = view.marks.where((m) => m.lane == Lane.bus);
+          expect(marks.length, trips.length);
+          expect(view.entries.length, w.legs.last.length);
+          if (c['partial'] == true) {
+            expect(view.kpis[3].delta, contains('home time not logged'));
+          }
+          if (date == '2026-12-22') {
+            expect(
+              marks.single.detail,
+              'To office 07:04 → 08:40 · 1h 36m door to door (Rapido bike 07:04 · Bus 07:20→08:40 · wait 16 min)',
+            );
+          }
+          if (date == '2026-12-16') {
+            expect(hhmmOf(trips.last.end), '21:05');
+            expect(trips.first.open, isFalse);
+          }
+          if (events.first.type == EventType.depart) {
+            expect(trips.single.direction, 'office');
+            expect(view.entries.first.text, 'Left flat');
+            expect(view.entries.last.text, 'Reached office');
+          }
+          if (events.last.date != date) {
+            expect(trips.single.end, 1480);
+            expect(marks.single.end, 1440);
+            final next = weekMetrics(events, [events.last.date]);
+            expect(next.trips.single, isEmpty);
+            expect(next.commute.single, isNull);
+          }
+        });
+      }
+
+      const date = '2026-12-05';
+      test('lone markers and untimed rows never invent a duration', () {
+        final board = ev('b', date, EventType.busBoard, time: '08:00');
+        expect(tripsOn([board]).single.open, isTrue);
+        expect(weekMetrics([board], [date]).commute.single, isNull);
+        final ride = ev('r', date, EventType.commute, time: '07:30');
+        final arrival = ev('a', date, EventType.busArrive, time: '09:00');
+        final trip = tripsOn([arrival, ride]).single;
+        expect(trip.open, isFalse);
+        expect(trip.minutes, 90);
+        expect(
+          dayView([ride, board], date).kpis[3].delta,
+          contains('office time not logged'),
+        );
+        final unknown = [ev('u', date, EventType.commute)];
+        expect(isOfficeDay(unknown), isTrue);
+        expect(dayView(unknown, date).kpis[3].value, '—');
+        expect(
+          dayView(unknown, date).kpis[3].delta,
+          'office day, times not logged',
+        );
+        expect(dayView([], date).kpis[3].value, 'Off day');
+      });
+
+      test('only gaps above two hours split trips, markers override gaps', () {
+        final trips = tripsOn([
+          ev('1', date, EventType.commute, time: '07:00', end: '08:00'),
+          ev('2', date, EventType.commute, time: '10:00', end: '10:30'),
+          ev('3', date, EventType.commute, time: '12:31', end: '13:00'),
+          ev('4', date, EventType.depart, time: '13:01', label: 'office'),
+          ev('5', date, EventType.reach, time: '13:11', label: 'flat'),
+          ev('6', date, EventType.commute, time: '13:12', end: '13:30'),
+        ]);
+        expect(trips.map((t) => t.minutes), [210, 29, 10, 18]);
+        expect(trips[2].direction, 'home');
+      });
+
+      test('non-office walk has trip minutes but no office KPI or average', () {
+        final walk = [
+          ev('d', date, EventType.depart, time: '08:00', label: 'flat'),
+          ev('r', date, EventType.reach, time: '08:10', label: 'park'),
+        ];
+        final week = weekMetrics(walk, [date]);
+        expect(week.commute.single, 10);
+        expect(week.commuteAvg, isNull);
+        expect(dayView(walk, date).kpis[3].value, 'Off day');
+      });
+    });
 
     group('office-day detection & commute KPI', () {
       final decWeek = daysEnding('2026-12-21');

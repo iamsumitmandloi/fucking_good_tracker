@@ -23,25 +23,25 @@ service cloud.firestore {
     // Fields:
     //   - id: string (required, == eventId)
     //   - date: string (required, YYYY-MM-DD)
-    //   - time: string | null (optional, HH:mm)
-    //   - endTime: string | null (optional, HH:mm)
-    //   - type: string (required, allowed EventType enum)
-    //   - qty: number | null (optional)
+    //   - time: string | null (optional, HH:mm; required 00:00..23:59 for depart / reach)
+    //   - endTime: string | null (optional, HH:mm; null/absent for depart / reach)
+    //   - type: string (required, allowed EventType enum incl. depart, reach)
+    //   - qty: number | null (optional; null/absent for depart / reach)
     //   - unit: string | null (optional, <= 32 chars)
-    //   - label: string | null (optional, <= 500 chars)
-    //   - amountInr: number | null (optional)
+    //   - label: string | null (optional, <= 500 chars; required non-blank 1..500 chars for depart / reach)
+    //   - amountInr: number | null (optional; null/absent for depart / reach)
     //   - category: string | null (optional, <= 64 chars)
     //   - approx: bool (required)
     //   - source: string (required, 1..64 chars)
     //   - note: string | null (optional, <= 1000 chars)
-    //   - trigger: string | null (optional, <= 32 chars; cigarette only)
-    //   - channel: quick_commerce | food_delivery | ride_app | online | bill_pay | null (spend)
-    //   - merchant: string | null (optional, <= 64 chars; spend / transfer)
-    //   - bucket: fixed | non_monthly | flex | null (spend)
-    //   - orderRef, payRef: string | null (optional, <= 64 chars)
-    //   - place: thane_room | dewas_home | null (housing / bills spend)
-    //   - purpose: office | other | null (transport spend)
-    //   (spend categories and per-type rules are enforced in mcp-server; docs/SPEND_SYSTEM.md)
+    //   - trigger: string | null (optional, <= 32 chars; cigarette only; null/absent for depart / reach)
+    //   - channel: quick_commerce | food_delivery | ride_app | online | bill_pay | null (spend; null/absent for depart / reach)
+    //   - merchant: string | null (optional, <= 64 chars; spend / transfer; null/absent for depart / reach)
+    //   - bucket: fixed | non_monthly | flex | null (spend; null/absent for depart / reach)
+    //   - orderRef, payRef: string | null (optional, <= 64 chars; null/absent for depart / reach)
+    //   - place: thane_room | dewas_home | null (housing / bills spend; null/absent for depart / reach)
+    //   - purpose: office | other | null (transport spend; null/absent for depart / reach)
+    //   (depart / reach constraints enforced below; spend categories and remaining per-type rules are enforced in mcp-server; docs/SPEND_SYSTEM.md)
     //   - requestId: string | null (optional, <= 128 chars)
     //   - createdAt: timestamp | string | null (optional, string <= 64 chars)
     //
@@ -222,6 +222,10 @@ service cloud.firestore {
       return val is string && val.size() == 5 && val.matches('^\\d{2}:\\d{2}$');
     }
 
+    function isValidWallTimeHm(val) {
+      return val is string && val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
     function isValidDocId(docId) {
       return docId is string && docId.size() >= 1 && docId.size() <= 128;
     }
@@ -248,8 +252,28 @@ service cloud.firestore {
         'meal', 'snack', 'supplement', 'bus_board', 'bus_arrive', 'exercise',
         'steps', 'work', 'study', 'spend', 'energy', 'mood', 'activity',
         'note', 'void', 'drink', 'commute', 'cd', 'screen_time', 'job_action',
-        'transfer'
+        'transfer', 'depart', 'reach'
       ];
+    }
+
+    function isValidCommutePoint(data) {
+      return 'time' in data &&
+        isValidWallTimeHm(data.time) &&
+        'label' in data &&
+        data.label is string &&
+        data.label.trim().size() > 0 &&
+        data.label.size() <= 500 &&
+        data.get('endTime', null) == null &&
+        data.get('qty', null) == null &&
+        data.get('amountInr', null) == null &&
+        data.get('trigger', null) == null &&
+        data.get('channel', null) == null &&
+        data.get('merchant', null) == null &&
+        data.get('bucket', null) == null &&
+        data.get('orderRef', null) == null &&
+        data.get('payRef', null) == null &&
+        data.get('place', null) == null &&
+        data.get('purpose', null) == null;
     }
 
     function isValidEvent(data, eventId) {
@@ -265,6 +289,7 @@ service cloud.firestore {
         (!('time' in data) || data.time == null || isValidTimeHm(data.time)) &&
         (!('endTime' in data) || data.endTime == null || isValidTimeHm(data.endTime)) &&
         data.type is string && isValidEventType(data.type) &&
+        (!(data.type in ['depart', 'reach']) || isValidCommutePoint(data)) &&
         (!('qty' in data) || data.qty == null || data.qty is number) &&
         (!('unit' in data) || data.unit == null || (data.unit is string && data.unit.size() <= 32)) &&
         (!('label' in data) || data.label == null || (data.label is string && data.label.size() <= 500)) &&

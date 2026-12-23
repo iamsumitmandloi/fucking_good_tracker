@@ -209,7 +209,28 @@ DayView dayView(List<Event> events, String date) {
   final timed = w.cigsTimed[i];
   final sleep = w.sleep[i];
   final spend = w.dayToDay[i];
-  final commute = w.commute[i];
+  final commute = w.officeDays[i] ? w.commute[i] : null;
+  final trips = w.trips[i];
+  String direction(Trip trip) {
+    if (trip.direction == 'office') return 'To office';
+    if (trip.direction == 'home') return 'Home';
+    final last = trip.legs.last;
+    if (last.type == EventType.reach && (last.place?.isNotEmpty ?? false)) {
+      return 'To ${last.place}';
+    }
+    if (!w.officeDays[i]) return 'Trip';
+    if (identical(trip, trips.first)) {
+      if (trips.length == 1 && trip.start >= 720) return 'Home';
+      return 'To office';
+    }
+    return identical(trip, trips.last) ? 'Home' : 'Trip';
+  }
+
+  String missing(Trip trip) => switch (direction(trip)) {
+    'Home' => 'home time not logged',
+    'To office' => 'office time not logged',
+    _ => 'arrival time not logged',
+  };
   final oneOff = () {
     final o = w.oneOffs.where((x) => x.date == date);
     return o.isEmpty ? null : o.fold<double>(0, (a, x) => a + x.amount);
@@ -262,6 +283,14 @@ DayView dayView(List<Event> events, String date) {
       if (commute == null) {
         return const Kpi('Commute', dash, 'office day, times not logged');
       }
+      if (w.commutePartial[i]) {
+        final open = trips.lastWhere((trip) => trip.open);
+        return Kpi(
+          'Commute',
+          '${duration(commute)}+',
+          'door to door · ${missing(open)}',
+        );
+      }
       final diff = avg == null ? 0.0 : commute - avg;
       return Kpi(
         'Commute',
@@ -294,23 +323,34 @@ DayView dayView(List<Event> events, String date) {
     );
   }
 
-  for (final l in w.legs[i]) {
+  for (final trip in trips) {
+    final parts = <String>[];
+    for (final leg in trip.legs) {
+      final end = leg.open || leg.isPoint ? '' : hhmmOf(leg.knownEnd);
+      parts.add(
+        '${leg.name} ${hhmmOf(leg.board)}${end.isEmpty ? '' : '→$end'}',
+      );
+      entries.add(
+        DayEntry(
+          leg.board,
+          EntryKind.bus,
+          end.isEmpty ? leg.name : '${leg.name} → $end (${leg.minutes} min)',
+        ),
+      );
+    }
+    if (trip.waitMinutes > 0) parts.add('wait ${trip.waitMinutes} min');
+    final plus = trip.open ? '+' : '';
+    final span = trip.minutes == 0 ? dash : '${duration(trip.minutes)}$plus';
     final text =
-        '${l.name} ${hhmmOf(l.board)} → ${hhmmOf(l.arrive)} · ${l.minutes} min';
+        '${direction(trip)} ${hhmmOf(trip.start)} → ${hhmmOf(trip.end)}$plus · $span door to door'
+        '${trip.open ? ' (${missing(trip)})' : ''} (${parts.join(' · ')})';
     marks.add(
       RibbonMark(
         lane: Lane.bus,
-        start: l.board,
-        end: l.board + l.minutes,
+        start: trip.start,
+        end: math.min(1440, trip.end),
         detail: text,
         semantics: text,
-      ),
-    );
-    entries.add(
-      DayEntry(
-        l.board,
-        EntryKind.bus,
-        '${l.name} → ${hhmmOf(l.arrive)} (${l.minutes} min)',
       ),
     );
   }
@@ -510,7 +550,10 @@ DayView dayView(List<Event> events, String date) {
     } else if (e.type == EventType.cigarette ||
         e.type == EventType.sleep ||
         e.isBus ||
-        (e.type == EventType.commute && e.timed && e.endTime != null) ||
+        (e.timed &&
+            (e.type == EventType.commute ||
+                e.type == EventType.depart ||
+                e.type == EventType.reach)) ||
         e.type == EventType.spend) {
       continue; // handled above (or a spend row without an amount)
     } else if (m == null) {
@@ -523,7 +566,7 @@ DayView dayView(List<Event> events, String date) {
       entries.add(
         DayEntry(
           m,
-          e.type == EventType.commute ? EntryKind.bus : EntryKind.other,
+          EntryKind.other,
           name,
           tag: _otherTag(e),
           detail: _otherDetail(e, name),
@@ -703,6 +746,10 @@ String _name(Event e) {
         return (what != null && what.isNotEmpty) ? '$proj · $what' : proj;
       }
       return (what != null && what.isNotEmpty) ? what : 'Work';
+    case EventType.depart:
+      return 'Left ${l ?? ''}'.trim();
+    case EventType.reach:
+      return 'Reached ${l ?? ''}'.trim();
     case EventType.commute:
       final mode = (l == null || l.isEmpty)
           ? 'Commute'

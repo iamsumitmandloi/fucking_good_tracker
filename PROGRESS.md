@@ -1,7 +1,12 @@
 # PROGRESS
 
 **Current branch:** `feat/firebase-web-mcp` (`feat/reflect-v1` merged).
-**Current phase:** Day Screen Hybrid Redesign implemented (`2026-12-21`, ready for owner commit/push/deploy OK) — Desktop split + Mobile calm-hybrid layout, carry-over `FOCUS TODAY` from `D-1`, `DayVitals` strip, `UsualBand` + cig budget KPIs, live `"Now"` `DayRibbon` playhead, and filterable/expandable ledger.
+**Current phase:** Door-to-door commute & Day Screen Hybrid Redesign deployed (`2026-12-23`) — trip-based door-to-door commute across Flutter & MCP (`depart`/`reach`, partial `+`, cross-midnight carryover), tightened `firestore.rules`, and live Firebase Hosting + Cloudflare Worker deployment.
+
+## 2026-12-22 — Door-to-door commute
+- Flutter (`metrics.dart`, `day_view.dart`), `get_brief` (`commute.ts`, `stats.ts`), and `get_yap_context` (`reflect.ts`) now compute door-to-door trips at read time (120 min gap split, cross-midnight `< 04:00` carryover, partial `+` KPIs/averages, and `depart`/`reach` event types with matching agent skill/MCP instructions).
+- Audited and hardened `firestore.rules` via `firestore-rules-author` (`isValidWallTimeHm` `00:00..23:59`, non-blank `label.trim().size() > 0`, strict disallowed-field checks on `depart`/`reach`, and updated schema comments).
+- **Verified & Deployed (`2026-12-23`):** `mcp-server/`: `npm run typecheck` clean, `npm test` (`49 passed, 0 failed`); `app/`: `dart format --output=none --set-exit-if-changed lib test` (`92 files (0 changed)`), `flutter analyze` (`0` issues), `flutter test` (`109 passed, 14 skipped` optional backfill fixture tests), `flutter build web --release` (`✓ Built build/web`). Deployed `firestore.rules` + `40` Hosting files to `https://starting-again-tracker.web.app` and Worker `starting-again-mcp` to `https://starting-again-mcp.starting-again.workers.dev` (Version ID `2c8661e5-9f7e-4afa-bfa7-785cb80e37ba`).
 
 ## 2026-12-21: Day Screen Hybrid Redesign (Desktop Split + Mobile Hybrid)
 - **Domain enrichment ([`day_view.dart`](app/lib/domain/viewer/day_view.dart), [`viewer_test.dart`](app/test/domain/viewer_test.dart)):**

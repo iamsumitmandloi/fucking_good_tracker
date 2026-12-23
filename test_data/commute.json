@@ -1,0 +1,74 @@
+[
+  {
+    "date": "2026-12-22", "minutes": 96, "partial": false, "kpi": "1h 36m",
+    "durations": [96], "wait": [16],
+    "rows": [
+      {"type":"commute","time":"07:04","label":"rapido_bike"},
+      {"type":"bus_board","time":"07:20"},
+      {"type":"bus_arrive","time":"08:40"}
+    ]
+  },
+  {
+    "date": "2026-12-16", "minutes": 278, "partial": true, "kpi": "4h 38m+",
+    "durations": [93,185], "wait": [18,5],
+    "rows": [
+      {"type":"commute","time":"07:12","label":"rapido_bike"},
+      {"type":"bus_board","time":"07:30"},
+      {"type":"bus_arrive","time":"08:45"},
+      {"type":"bus_board","time":"18:00"},
+      {"type":"bus_arrive","time":"21:00"},
+      {"type":"commute","time":"21:05","label":"auto"}
+    ]
+  },
+  {
+    "date": "2026-12-17", "minutes": 256, "partial": true, "kpi": "4h 16m+",
+    "durations": [86,170], "wait": [3,0],
+    "rows": [
+      {"type":"commute","time":"07:14","endTime":"07:27","label":"rapido"},
+      {"type":"bus_board","time":"07:30"},
+      {"type":"bus_arrive","time":"08:40"},
+      {"type":"bus_board","time":"18:00"},
+      {"type":"bus_arrive","time":"20:50"},
+      {"type":"commute","time":"20:50","label":"auto"}
+    ]
+  },
+  {
+    "date": "2026-12-18", "minutes": 240, "partial": true, "kpi": "4h+",
+    "durations": [75,165], "wait": [2,0],
+    "rows": [
+      {"type":"commute","time":"07:15","endTime":"07:28","label":"rapido"},
+      {"type":"bus_board","time":"07:30"},
+      {"type":"bus_arrive","time":"08:30"},
+      {"type":"bus_board","time":"18:00"},
+      {"type":"commute","time":"20:45","label":"auto"},
+      {"type":"bus_arrive","time":"20:45"}
+    ]
+  },
+  {
+    "date": "2026-12-01", "minutes": 110, "partial": false, "kpi": "1h 50m",
+    "durations": [110], "wait": [16],
+    "rows": [
+      {"type":"depart","time":"07:00","label":"flat"},
+      {"type":"commute","time":"07:04","endTime":"07:18","label":"rapido_bike"},
+      {"type":"bus_board","time":"07:20"},
+      {"type":"bus_arrive","time":"08:40"},
+      {"type":"reach","time":"08:50","label":"office"}
+    ]
+  },
+  {
+    "date": "2026-12-02", "minutes": 25, "partial": false, "kpi": "25m",
+    "durations": [25], "wait": [25],
+    "rows": [
+      {"type":"depart","time":"08:00","label":"flat"},
+      {"type":"reach","time":"08:25","label":"office"}
+    ]
+  },
+  {
+    "date": "2026-12-03", "minutes": 90, "partial": false, "kpi": "1h 30m",
+    "durations": [90], "wait": [0],
+    "rows": [
+      {"type":"bus_board","time":"23:10"},
+      {"type":"bus_arrive","time":"00:40","date":"2026-12-04"}
+    ]
+  }
+]

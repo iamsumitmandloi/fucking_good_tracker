@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { commuteDay } from './commute.ts';
 import {
   FirestoreClient,
   decodeDoc,
@@ -15,8 +17,8 @@ import {
   type FirestoreReviewDoc,
   type FirestoreUserProfileDoc,
 } from './firestore.ts';
-import { handleMcpRpc, type TrackerBackend } from './mcp.ts';
-import { buildBrief } from './stats.ts';
+import { handleMcpRpc, normalizeEventInput, type TrackerBackend } from './mcp.ts';
+import { buildBrief, formatEventSummary } from './stats.ts';
 import {
   handleOAuthAuthorizeGet,
   handleOAuthAuthorizePost,
@@ -2110,4 +2112,88 @@ test('worker /mcp returns clean 429 JSON when Firestore token lookup hits quota'
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+const commuteCases = JSON.parse(
+  readFileSync(new URL('../../test_data/commute.json', import.meta.url), 'utf8'),
+) as Array<{
+  date: string; minutes: number; partial: boolean; durations: number[]; wait: number[];
+  rows: Array<Partial<FirestoreEventDoc> & { type: string }>;
+}>;
+const commuteEvents = commuteCases.flatMap(({ date, rows }) =>
+  rows.map((row, i) => ({ id: date + '-' + i, date, source: 'chat', approx: false, ...row })),
+);
+
+for (const fixture of commuteCases) {
+  test('door-to-door commute ' + fixture.date, () => {
+    const today = commuteEvents.filter(e => e.date === fixture.date);
+    const next = commuteEvents.filter(e => fixture.rows.some(r => r.date === e.date && r.date !== fixture.date));
+    const day = commuteDay(today, next);
+    assert.equal(day.minutes, fixture.minutes);
+    assert.equal(day.partial, fixture.partial);
+    assert.deepEqual(day.trips.map(t => t.minutes), fixture.durations);
+    assert.deepEqual(day.trips.map(t => t.waitMin), fixture.wait);
+    assert.equal(day.trips.at(-1)?.open, fixture.partial);
+    if (today[0].type === 'depart') assert.equal(day.trips[0].direction, 'office');
+    if (next.length) {
+      assert.equal(day.trips[0].end, '00:40');
+      assert.equal(day.trips[0].legs[0].end, '00:40');
+      const brief = buildBrief([...today, ...next], [], 1, next[0].date);
+      assert.equal(brief.daily[0].commuteMin, null);
+      assert.equal(brief.daily[0].commutePartial, false);
+    }
+  });
+}
+
+test('get_brief and get_yap_context share commute totals and retain raw rows', async () => {
+  const db = new MemoryBackend();
+  db.events.set('u', commuteEvents);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const response = await handleMcpRpc(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+      'u', db, new Date('2026-12-22T07:00:00Z'),
+    );
+    return JSON.parse((response as { result: { content: { text: string }[] } }).result.content[0].text);
+  };
+  const brief = await call('get_brief', { days: 7, end_date: '2026-12-22' });
+  assert.equal(brief.totals.commuteAvgMin, 217.5);
+  assert.equal(brief.totals.commutePartialDays, 3);
+  assert.equal(brief.daily[3].commuteMin, null);
+  assert.equal(brief.daily[6].commuteMin, 96);
+  assert.equal(brief.daily[6].commutePartial, false);
+  for (const row of brief.daily) {
+    const ctx = await call('get_yap_context', { date: row.date });
+    const { commute, commuteTotal } = ctx.todaySoFar;
+    assert.equal(commuteTotal.minutes, row.commuteMin);
+    assert.equal(commuteTotal.partial, row.commutePartial);
+    if (row.date === '2026-12-22') {
+      assert.equal(commute.length, 3);
+      assert.equal(commuteTotal.trips[0].waitMin, 16);
+      assert.equal(commuteTotal.trips[0].legs[0].open, true);
+    }
+  }
+});
+
+test('commute points require time and place and reject ride and money fields', () => {
+  for (const type of ['depart', 'reach']) {
+    const row = { type, date: '2026-12-22', time: '08:00', label: type === 'depart' ? 'flat' : 'office' };
+    const normalize = (fields: Record<string, unknown>) =>
+      normalizeEventInput({ ...row, ...fields }, 'check', 0, '2026-12-22T07:00:00Z');
+    assert.equal(formatEventSummary(normalize({}).event!), type === 'depart' ? 'Left flat' : 'Reached office');
+    for (const invalid of [{ end_time: '08:01' }, { qty: 0 }, { amount_inr: 1 }, { label: '' }, { time: null }]) {
+      assert.ok(normalize(invalid).error);
+    }
+  }
+});
+
+test('an unknown duration is null and an early new departure stays on its own date', () => {
+  const board = { id: 'b', date: '2026-12-21', type: 'bus_board', time: '23:00', approx: false, source: 'chat' };
+  const walk = [
+    { ...board, id: 'd', date: '2026-12-22', type: 'depart', time: '02:00', label: 'flat' },
+    { ...board, id: 'a', date: '2026-12-22', type: 'reach', time: '02:10', label: 'park' },
+  ];
+  const brief = buildBrief([board, ...walk], [], 2, '2026-12-22');
+  assert.deepEqual(brief.daily.map(d => d.commuteMin), [null, 10]);
+  assert.deepEqual(brief.daily.map(d => d.commutePartial), [true, false]);
+  assert.equal(brief.totals.commuteAvgMin, null);
 });

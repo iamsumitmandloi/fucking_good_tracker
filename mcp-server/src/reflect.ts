@@ -28,6 +28,7 @@ import {
   sleepHours,
   sleepWakeDate,
 } from './stats.ts';
+import { commutesByDate, isCommuteEvent } from './commute.ts';
 import { isFlexSpend } from './spend.ts';
 
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -88,6 +89,7 @@ export const PROPOSED_EVENT_STATUSES = new Set<ProposedEventStatus>([
 
 export const SERVER_INSTRUCTIONS =
   'Starting Again rules: (1) Separate consumption and payment into two rows; amount_inr ONLY on type="spend" or "transfer"; spend category from the fixed list (see log_events). (2) Buying a pack != consuming. (3) Never log future plans. (4) Missing is never 0; use approx=true for estimates. (5) Use fix_event to void+replace. (6) Use get_brief / get_work_summary / get_reviews for low-token summaries. (7) Completed work goes in events (type="work", label=projectId, category); ongoing "currently working on" state goes in projects via upsert_project.\n\n' +
+  "**Commute is door to door.** On an office trip log `depart` (time he left, label `flat` or `office`) and `reach` (time he arrived, label `office` or `flat`), plus the legs in between as before (`commute` ride with pickup + drop if known, `bus_board` / `bus_arrive`). If he doesn't know the exact leave or arrive time, ask once; if still unknown, skip that row (missing is never 0, use `approx: true` for a guess). Never invent a drop time or arrival to close a trip. Always use the label `rapido_bike` / `rapido_car`, never bare `rapido`.\n\n" +
   '**Let him finish first.** Whether he’s logging, yapping or doing a review, by chat or voice, save nothing while he’s talking. Listen and keep a running list.\n\n' +
   '**Recap, then save.** When he’s done, read back one short recap: every item with its number and time, zeros said as 0, anything you’re unsure of marked as unsure. Wait for his ok or fixes. Then save once: all events in a single log_events call, the yap in one save_journal call, a review in one save_review call. Never one call per item.\n\n' +
   '**Read once.** One get_brief or get_yap_context at the start. Don’t call it again mid-conversation unless he asks.\n\n' +
@@ -282,10 +284,11 @@ export function buildYapContext(params: {
 
   const moodRow = [...dayEvents].reverse().find((e) => e.type === 'mood');
   const energyRow = [...dayEvents].reverse().find((e) => e.type === 'energy');
-  const dailyRow = buildDailyRows(clean, [targetDate])[0];
+  const commutes = commutesByDate(clean);
+  const dailyRow = buildDailyRows(clean, [targetDate], commutes)[0];
 
   const commuteRows = dayEvents
-    .filter((e) => e.type === 'commute' || e.type === 'bus_board' || e.type === 'bus_arrive')
+    .filter(isCommuteEvent)
     .map((e) => ({
       type: e.type,
       time: e.time ?? null,
@@ -474,6 +477,11 @@ export function buildYapContext(params: {
         ? { value: energyRow.qty ?? null, label: energyRow.label ?? null, time: energyRow.time ?? null }
         : null,
       commute: commuteRows,
+      commuteTotal: {
+        minutes: dailyRow.commuteMin,
+        partial: dailyRow.commutePartial,
+        trips: commutes.get(targetDate)?.trips ?? [],
+      },
       meals,
     },
     yesterdayPlan,
